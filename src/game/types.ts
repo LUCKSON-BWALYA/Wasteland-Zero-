@@ -1,0 +1,301 @@
+export type GameScreenState =
+  | 'title'
+  | 'playing'
+  | 'paused'
+  | 'mutation'
+  | 'gameover'
+  | 'victory';
+
+export type MenuModal =
+  | 'none'
+  | 'characters'
+  | 'armory'
+  | 'upgrades'
+  | 'statistics'
+  | 'settings';
+
+export type GameMode = 'survival' | 'campaign' | 'endless';
+
+export type CharacterId = 'raven' | 'vex' | 'toxin' | 'unit09';
+
+export type WeaponId =
+  | 'revolver'
+  | 'shotgun'
+  | 'assault_rifle'
+  | 'smg'
+  | 'sniper_rifle'
+  | 'rocket_launcher'
+  | 'flamethrower'
+  | 'energy_cannon';
+
+export type WeaponRarity =
+  | 'common'
+  | 'uncommon'
+  | 'rare'
+  | 'epic'
+  | 'legendary';
+
+export type AmmoType = 'bullet' | 'shell' | 'explosive' | 'energy';
+
+export type EnemyId =
+  | 'crawler'
+  | 'spitter'
+  | 'brute'
+  | 'scavenger'
+  | 'drone'
+  | 'exploder'
+  | 'elite';
+
+export type BossId =
+  | 'the_warden'
+  | 'toxic_queen'
+  | 'iron_titan'
+  | 'the_reactor';
+
+export type RegionId = 'dustlands' | 'toxic_marsh' | 'iron_ruins' | 'reactor_core';
+
+export type MutationId =
+  | 'regeneration'
+  | 'adrenaline'
+  | 'explosive_rounds'
+  | 'toxic_blood'
+  | 'rapid_reload'
+  | 'heavy_impact'
+  | 'extra_vitality'
+  | 'critical_strike'
+  | 'energy_shield'
+  | 'ammo_scavenger';
+
+export type PermanentUpgradeId =
+  | 'hull_plating'
+  | 'weapon_calibration'
+  | 'field_boots'
+  | 'salvage_magnet'
+  | 'reserve_ammo';
+
+export interface CharacterDef {
+  id: CharacterId;
+  name: string;
+  role: string;
+  maxHp: number;
+  moveSpeed: number;
+  damageMultiplier: number;
+  passiveName: string;
+  passiveDesc: string;
+  specialName: string;
+  specialDesc: string;
+  specialCooldown: number; // seconds
+  startingWeapon: WeaponId;
+  unlockCost: number; // 0 = unlocked by default
+  primaryColor: string;
+  accentColor: string;
+}
+
+export interface WeaponDef {
+  id: WeaponId;
+  name: string;
+  role: string;
+  ammoType: AmmoType;
+  damage: number;
+  fireRate: number; // shots per second
+  reloadTime: number; // seconds
+  magSize: number;
+  reserveMax: number;
+  pellets: number;
+  spreadDeg: number;
+  projectileSpeed: number;
+  range: number;
+  knockback: number;
+  piercing?: number;
+  explosiveRadius?: number;
+  isFlame?: boolean;
+  isEnergy?: boolean;
+  color: string;
+  unlockCost: number;
+}
+
+export interface WeaponInstance {
+  defId: WeaponId;
+  rarity: WeaponRarity;
+  magAmmo: number;
+  reserveAmmo: number;
+  reloading: boolean;
+  reloadProgress: number; // 0..1
+}
+
+export type EnemyMovementPolicy =
+  | 'swarmer'
+  | 'kiter'
+  | 'juggernaut'
+  | 'flanker'
+  | 'orbiter'
+  | 'kamikaze'
+  | 'elite_tactician';
+
+export interface EnemyDef {
+  id: EnemyId;
+  name: string;
+  policy: EnemyMovementPolicy;
+  maxHp: number;
+  speed: number;
+  damage: number;
+  attackRange: number;
+  attackCooldown: number;
+  windupTime: number;
+  xpValue: number;
+  scrapValue: number;
+  radius: number;
+  color: string;
+  projectileSpeed?: number;
+  explodeRadius?: number;
+  scoreValue: number;
+}
+
+export interface BossDef {
+  id: BossId;
+  name: string;
+  subtitle: string;
+  regionId: RegionId;
+  maxHp: number;
+  speed: number;
+  contactDamage: number;
+  radius: number;
+  xpValue: number;
+  scrapValue: number;
+  scoreValue: number;
+  accentColor: string;
+}
+
+export interface MutationDef {
+  id: MutationId;
+  name: string;
+  summary: string;
+  maxStacks: number;
+  accentColor: string;
+  incompatibleWith?: MutationId[];
+}
+
+export interface RegionDef {
+  id: RegionId;
+  name: string;
+  subtitle: string;
+  floorPrimary: string;
+  floorSecondary: string;
+  wallColor: string;
+  wallHighlight: string;
+  hazardType: 'rad_vent' | 'acid_pool' | 'shock_pylon' | 'plasma_fissure';
+  hazardColor: string;
+  ambientTint: string;
+  enemyPool: EnemyId[];
+  bossId: BossId;
+}
+
+export interface ControlSettings {
+  autoFire: boolean;
+  joystickSensitivity: number; // 0.5 .. 2.0
+  showTouchControls: 'auto' | 'always' | 'off';
+  controlOpacity: number; // 0.35 .. 1.0
+  swapSticks: boolean;
+  hapticsEnabled: boolean;
+  musicVolume: number; // 0 .. 1
+  sfxVolume: number; // 0 .. 1
+  muted: boolean;
+}
+
+export interface PermanentUpgradesState {
+  hull_plating: number;
+  weapon_calibration: number;
+  field_boots: number;
+  salvage_magnet: number;
+  reserve_ammo: number;
+}
+
+export interface SaveData {
+  version: number;
+  scrap: number;
+  selectedCharacter: CharacterId;
+  selectedMode: GameMode;
+  unlockedCharacters: CharacterId[];
+  unlockedWeapons: WeaponId[];
+  permanentUpgrades: PermanentUpgradesState;
+  settings: ControlSettings;
+  stats: {
+    runsPlayed: number;
+    victories: number;
+    totalKills: number;
+    bossesDefeated: number;
+    highScore: number;
+    bestWave: number;
+    bestSurvivalSeconds: number;
+  };
+}
+
+export interface HUDWeaponSnapshot {
+  id: WeaponId;
+  name: string;
+  role: string;
+  rarity: WeaponRarity;
+  magAmmo: number;
+  magSize: number;
+  reserveAmmo: number;
+  reloading: boolean;
+  reloadProgress: number;
+  ammoType: AmmoType;
+}
+
+export interface HUDBossSnapshot {
+  id: BossId;
+  name: string;
+  subtitle: string;
+  hp: number;
+  maxHp: number;
+  phase: number;
+  accentColor: string;
+}
+
+export interface HUDStateSnapshot {
+  hp: number;
+  maxHp: number;
+  shield: number;
+  maxShield: number;
+  xp: number;
+  xpToNext: number;
+  level: number;
+  wave: number;
+  regionId: RegionId;
+  regionName: string;
+  enemiesRemaining: number;
+  portalActive: boolean;
+  score: number;
+  scrapEarned: number;
+  kills: number;
+  elapsedSeconds: number;
+  specialCooldown: number;
+  specialMaxCooldown: number;
+  specialName: string;
+  dashCooldown: number;
+  dashMaxCooldown: number;
+  activeSlot: 0 | 1;
+  weapons: [HUDWeaponSnapshot, HUDWeaponSnapshot | null];
+  mutations: Partial<Record<MutationId, number>>;
+  boss: HUDBossSnapshot | null;
+  bannerText: string | null;
+  lowHp: boolean;
+}
+
+export interface RunSummary {
+  victory: boolean;
+  mode: GameMode;
+  characterId: CharacterId;
+  regionName: string;
+  wave: number;
+  level: number;
+  kills: number;
+  bossesDefeated: number;
+  score: number;
+  scrapEarned: number;
+  elapsedSeconds: number;
+  highScore: number;
+  isNewBest: boolean;
+  bossHpRemainingPct?: number;
+}

@@ -1,0 +1,221 @@
+import type { ControlSettings, WeaponId } from '../types';
+
+export class AudioManager {
+  private ctx: AudioContext | null = null;
+  private musicVolume = 0.45;
+  private sfxVolume = 0.75;
+  private muted = false;
+  private musicTimer: number | null = null;
+  private musicStep = 0;
+  private musicMode: 'ambient' | 'combat' | 'boss' | 'none' = 'none';
+
+  applySettings(settings: Pick<ControlSettings, 'musicVolume' | 'sfxVolume' | 'muted'>): void {
+    this.musicVolume = settings.musicVolume;
+    this.sfxVolume = settings.sfxVolume;
+    this.muted = settings.muted;
+  }
+
+  unlock(): void {
+    if (typeof window === 'undefined') return;
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        this.ctx = new AudioCtx();
+      }
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+  }
+
+  private getEffectiveSfx(): number {
+    if (this.muted) return 0;
+    return this.sfxVolume;
+  }
+
+  private getEffectiveMusic(): number {
+    if (this.muted) return 0;
+    return this.musicVolume;
+  }
+
+  private playTone(
+    freq: number,
+    endFreq: number,
+    duration: number,
+    type: OscillatorType,
+    gainLevel: number,
+    isMusic = false,
+  ): void {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const vol = isMusic ? this.getEffectiveMusic() * gainLevel : this.getEffectiveSfx() * gainLevel;
+    if (vol <= 0.002) return;
+
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(30, freq), now);
+    if (endFreq !== freq) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(25, endFreq), now + duration);
+    }
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.01);
+  }
+
+  private playNoise(duration: number, filterFreq: number, gainLevel: number): void {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const vol = this.getEffectiveSfx() * gainLevel;
+    if (vol <= 0.002) return;
+
+    const sampleCount = Math.max(1, Math.floor(this.ctx.sampleRate * duration));
+    const buffer = this.ctx.createBuffer(1, sampleCount, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = filterFreq;
+
+    const gain = this.ctx.createGain();
+    const now = this.ctx.currentTime;
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    source.start(now);
+  }
+
+  playShot(weaponId: WeaponId): void {
+    this.unlock();
+    const jitter = 0.92 + Math.random() * 0.16;
+    switch (weaponId) {
+      case 'revolver':
+        this.playTone(320 * jitter, 90, 0.09, 'sawtooth', 0.22);
+        this.playNoise(0.06, 1800, 0.16);
+        break;
+      case 'shotgun':
+        this.playTone(170 * jitter, 52, 0.16, 'square', 0.24);
+        this.playNoise(0.14, 1200, 0.28);
+        break;
+      case 'assault_rifle':
+        this.playTone(270 * jitter, 95, 0.07, 'sawtooth', 0.17);
+        this.playNoise(0.05, 2200, 0.12);
+        break;
+      case 'smg':
+        this.playTone(390 * jitter, 140, 0.05, 'triangle', 0.14);
+        this.playNoise(0.04, 2600, 0.1);
+        break;
+      case 'sniper_rifle':
+        this.playTone(540 * jitter, 70, 0.22, 'sawtooth', 0.26);
+        this.playNoise(0.16, 3200, 0.22);
+        break;
+      case 'rocket_launcher':
+        this.playTone(140 * jitter, 58, 0.22, 'sawtooth', 0.24);
+        this.playNoise(0.18, 900, 0.22);
+        break;
+      case 'flamethrower':
+        this.playNoise(0.08, 950, 0.12);
+        break;
+      case 'energy_cannon':
+        this.playTone(680 * jitter, 190, 0.14, 'sine', 0.22);
+        this.playTone(340 * jitter, 120, 0.12, 'sawtooth', 0.1);
+        break;
+    }
+  }
+
+  playReload(): void {
+    this.unlock();
+    this.playTone(420, 580, 0.06, 'triangle', 0.14);
+    setTimeout(() => this.playTone(660, 740, 0.07, 'triangle', 0.15), 90);
+  }
+
+  playHit(heavy = false): void {
+    const jitter = 0.92 + Math.random() * 0.16;
+    this.playTone((heavy ? 180 : 240) * jitter, 70, heavy ? 0.09 : 0.05, 'triangle', heavy ? 0.16 : 0.1);
+  }
+
+  playExplosion(): void {
+    this.playTone(115, 32, 0.34, 'sawtooth', 0.28);
+    this.playNoise(0.32, 700, 0.32);
+  }
+
+  playPlayerHurt(): void {
+    this.playTone(190, 68, 0.18, 'sawtooth', 0.26);
+    this.playNoise(0.12, 1100, 0.18);
+  }
+
+  playPickup(): void {
+    this.playTone(520, 780, 0.08, 'sine', 0.14);
+  }
+
+  playDash(): void {
+    this.playTone(300, 620, 0.09, 'sine', 0.14);
+    this.playNoise(0.07, 2400, 0.09);
+  }
+
+  playLevelUp(): void {
+    this.playTone(440, 440, 0.12, 'triangle', 0.18);
+    setTimeout(() => this.playTone(554, 554, 0.12, 'triangle', 0.18), 90);
+    setTimeout(() => this.playTone(659, 880, 0.22, 'triangle', 0.2), 180);
+  }
+
+  playUiClick(): void {
+    this.unlock();
+    this.playTone(580, 420, 0.04, 'triangle', 0.12);
+  }
+
+  playBossWarning(): void {
+    this.playTone(150, 95, 0.35, 'sawtooth', 0.24);
+    setTimeout(() => this.playTone(150, 95, 0.35, 'sawtooth', 0.24), 400);
+  }
+
+  startMusic(mode: 'ambient' | 'combat' | 'boss'): void {
+    if (this.musicMode === mode && this.musicTimer !== null) return;
+    this.stopMusic();
+    this.musicMode = mode;
+    if (typeof window === 'undefined') return;
+
+    const scaleAmbient = [110, 130.81, 146.83, 164.81, 196.0, 146.83];
+    const scaleCombat = [110, 110, 130.81, 146.83, 110, 164.81, 155.56, 130.81];
+    const scaleBoss = [98, 98, 116.54, 130.81, 98, 146.83, 138.59, 116.54];
+    const intervalMs = mode === 'boss' ? 210 : mode === 'combat' ? 260 : 520;
+
+    this.musicTimer = window.setInterval(() => {
+      if (!this.ctx || this.ctx.state !== 'running' || this.getEffectiveMusic() <= 0.01) return;
+      const notes = mode === 'boss' ? scaleBoss : mode === 'combat' ? scaleCombat : scaleAmbient;
+      const freq = notes[this.musicStep % notes.length];
+      this.playTone(
+        freq,
+        freq * 0.98,
+        mode === 'ambient' ? 0.42 : 0.18,
+        mode === 'boss' ? 'sawtooth' : 'triangle',
+        mode === 'ambient' ? 0.07 : 0.08,
+        true,
+      );
+      if (mode !== 'ambient' && this.musicStep % 2 === 0) {
+        this.playTone(freq * 0.5, freq * 0.48, 0.14, 'sine', 0.11, true);
+      }
+      this.musicStep += 1;
+    }, intervalMs);
+  }
+
+  stopMusic(): void {
+    if (this.musicTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+    this.musicMode = 'none';
+  }
+}

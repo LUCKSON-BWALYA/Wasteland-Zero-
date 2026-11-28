@@ -1,0 +1,510 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CHARACTERS } from './game/data/characters';
+import { GameController } from './game/GameController';
+import type {
+  CharacterId,
+  ControlSettings,
+  GameMode,
+  GameScreenState,
+  HUDStateSnapshot,
+  MenuModal,
+  MutationDef,
+  MutationId,
+  PermanentUpgradeId,
+  RunSummary,
+  SaveData,
+  WeaponId,
+} from './game/types';
+import { HUD } from './ui/HUD';
+import { MetaModal } from './ui/MetaScreens';
+import { MobileControls } from './ui/MobileControls';
+import { MutationModal, PauseModal, RunEndModal } from './ui/Modals';
+import { TitleEmblem } from './ui/TitleEmblem';
+
+const INITIAL_HUD: HUDStateSnapshot = {
+  hp: 110,
+  maxHp: 110,
+  shield: 0,
+  maxShield: 0,
+  xp: 0,
+  xpToNext: 55,
+  level: 1,
+  wave: 1,
+  regionId: 'dustlands',
+  regionName: 'THE DUSTLANDS',
+  enemiesRemaining: 0,
+  portalActive: false,
+  score: 0,
+  scrapEarned: 0,
+  kills: 0,
+  elapsedSeconds: 0,
+  specialCooldown: 0,
+  specialMaxCooldown: 7.5,
+  specialName: 'Overcharge Volley',
+  dashCooldown: 0,
+  dashMaxCooldown: 1.7,
+  activeSlot: 0,
+  weapons: [
+    {
+      id: 'revolver',
+      name: 'Rustfang Revolver',
+      role: 'Precision Sidearm',
+      rarity: 'common',
+      magAmmo: 6,
+      magSize: 6,
+      reserveAmmo: 78,
+      reloading: false,
+      reloadProgress: 0,
+      ammoType: 'bullet',
+    },
+    null,
+  ],
+  mutations: {},
+  boss: null,
+  bannerText: null,
+  lowHp: false,
+};
+
+const MODE_LABELS: Array<{ id: GameMode; name: string; desc: string }> = [
+  {
+    id: 'survival',
+    name: 'Survival',
+    desc: 'Escalating waves across rotating wasteland regions',
+  },
+  {
+    id: 'campaign',
+    name: 'Campaign',
+    desc: 'Conquer all 4 sectors and defeat The Reactor',
+  },
+  {
+    id: 'endless',
+    name: 'Endless',
+    desc: 'Unbounded chaos for maximum score and scrap',
+  },
+];
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const controllerRef = useRef<GameController | null>(null);
+
+  const [screen, setScreen] = useState<GameScreenState>('title');
+  const [menuModal, setMenuModal] = useState<MenuModal>('none');
+  const [settingsOpenInPause, setSettingsOpenInPause] = useState(false);
+  const [hud, setHud] = useState<HUDStateSnapshot>(INITIAL_HUD);
+  const [mutationChoices, setMutationChoices] = useState<MutationDef[]>([]);
+  const [runSummary, setRunSummary] = useState<RunSummary | null>(null);
+  const [saveData, setSaveData] = useState<SaveData | null>(null);
+  const [isTouchEnv, setIsTouchEnv] = useState(false);
+
+  const screenRef = useRef<GameScreenState>('title');
+  screenRef.current = screen;
+
+  const syncBodyDataset = useCallback((nextScreen: GameScreenState) => {
+    const mapped =
+      nextScreen === 'title'
+        ? 'title'
+        : nextScreen === 'playing'
+          ? 'playing'
+          : nextScreen === 'paused' || nextScreen === 'mutation'
+            ? 'paused'
+            : 'gameover';
+    document.body.dataset.state = mapped;
+  }, []);
+
+  useEffect(() => {
+    syncBodyDataset(screen);
+  }, [screen, syncBodyDataset]);
+
+  useEffect(() => {
+    const checkTouch = () => {
+      const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+      const small = window.innerWidth <= 900;
+      setIsTouchEnv(coarse || 'ontouchstart' in window || small);
+    };
+    checkTouch();
+    window.addEventListener('resize', checkTouch);
+    return () => window.removeEventListener('resize', checkTouch);
+  }, []);
+
+  const handleStartRun = useCallback(() => {
+    const ctrl = controllerRef.current;
+    if (!ctrl) return;
+    const data = ctrl.saveSys.getData();
+    setMenuModal('none');
+    setSettingsOpenInPause(false);
+    setRunSummary(null);
+    setMutationChoices([]);
+    setScreen('playing');
+    syncBodyDataset('playing');
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    ctrl.startNewRun(data.selectedMode, data.selectedCharacter);
+    const canvas = mountRef.current?.querySelector('canvas');
+    canvas?.focus();
+  }, [syncBodyDataset]);
+
+  useEffect(() => {
+    const ctrl = new GameController({
+      onHudUpdate: (snapshot) => {
+        setHud(snapshot);
+      },
+      onMutationChoice: (choices) => {
+        setMutationChoices(choices);
+        setScreen('mutation');
+      },
+      onPauseRequested: () => {
+        setScreen('paused');
+      },
+      onRunEnded: (summary) => {
+        setSaveData({ ...ctrl.saveSys.getData() });
+        setRunSummary(summary);
+        setScreen(summary.victory ? 'victory' : 'gameover');
+      },
+    });
+    controllerRef.current = ctrl;
+    setSaveData({ ...ctrl.saveSys.getData() });
+
+    if (mountRef.current) {
+      ctrl.mount(mountRef.current);
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      // Wait 1 frame for BootScene texture generation
+      window.setTimeout(() => {
+        handleStartRun();
+      }, 150);
+    }
+
+    return () => {
+      ctrl.destroy();
+      controllerRef.current = null;
+    };
+  }, [handleStartRun]);
+
+  // Global keyboard shortcuts for Title, Mutation cards, Mute, and Pause Resume
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const ctrl = controllerRef.current;
+      if (!ctrl) return;
+
+      if (e.code === 'KeyM') {
+        const cur = ctrl.saveSys.getData().settings.muted;
+        const next = ctrl.saveSys.updateSettings({ muted: !cur });
+        ctrl.applySettingsToRuntime(next.settings);
+        setSaveData({ ...next });
+        return;
+      }
+
+      if (screenRef.current === 'title' && menuModal === 'none') {
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          handleStartRun();
+        }
+      } else if (screenRef.current === 'mutation' && mutationChoices.length > 0) {
+        if (e.code === 'Digit1' && mutationChoices[0]) {
+          ctrl.applyMutation(mutationChoices[0].id);
+          setMutationChoices([]);
+          setScreen('playing');
+        } else if (e.code === 'Digit2' && mutationChoices[1]) {
+          ctrl.applyMutation(mutationChoices[1].id);
+          setMutationChoices([]);
+          setScreen('playing');
+        } else if (e.code === 'Digit3' && mutationChoices[2]) {
+          ctrl.applyMutation(mutationChoices[2].id);
+          setMutationChoices([]);
+          setScreen('playing');
+        }
+      } else if (screenRef.current === 'paused' && !settingsOpenInPause) {
+        if (e.code === 'Escape' || e.code === 'KeyP') {
+          ctrl.resumeGame();
+          setScreen('playing');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleStartRun, menuModal, mutationChoices, settingsOpenInPause]);
+
+  const isTouchControlsVisible = useMemo(() => {
+    const pref = saveData?.settings.showTouchControls ?? 'auto';
+    if (pref === 'always') return true;
+    if (pref === 'off') return false;
+    return isTouchEnv;
+  }, [isTouchEnv, saveData?.settings.showTouchControls]);
+
+  const refreshSave = () => {
+    if (controllerRef.current) {
+      setSaveData({ ...controllerRef.current.saveSys.getData() });
+    }
+  };
+
+  const handleSelectMode = (mode: GameMode) => {
+    if (!controllerRef.current) return;
+    controllerRef.current.audio.playUiClick();
+    controllerRef.current.saveSys.selectMode(mode);
+    refreshSave();
+  };
+
+  const handleSelectCharacter = (id: CharacterId) => {
+    if (!controllerRef.current) return;
+    controllerRef.current.audio.playUiClick();
+    controllerRef.current.saveSys.selectCharacter(id);
+    refreshSave();
+  };
+
+  const handleUnlockCharacter = (id: CharacterId) => {
+    if (!controllerRef.current) return;
+    controllerRef.current.audio.playUiClick();
+    controllerRef.current.saveSys.unlockCharacter(id);
+    refreshSave();
+  };
+
+  const handleUnlockWeapon = (id: WeaponId) => {
+    if (!controllerRef.current) return;
+    controllerRef.current.audio.playUiClick();
+    controllerRef.current.saveSys.unlockWeapon(id);
+    refreshSave();
+  };
+
+  const handleBuyUpgrade = (id: PermanentUpgradeId) => {
+    if (!controllerRef.current) return;
+    controllerRef.current.audio.playUiClick();
+    controllerRef.current.saveSys.buyPermanentUpgrade(id);
+    refreshSave();
+  };
+
+  const handleUpdateSettings = (partial: Partial<ControlSettings>) => {
+    if (!controllerRef.current) return;
+    const next = controllerRef.current.saveSys.updateSettings(partial);
+    controllerRef.current.applySettingsToRuntime(next.settings);
+    setSaveData({ ...next });
+  };
+
+  const handleResetSave = () => {
+    if (!controllerRef.current) return;
+    controllerRef.current.saveSys.resetProgress();
+    controllerRef.current.applySettingsToRuntime();
+    refreshSave();
+  };
+
+  const handleExitToTitle = () => {
+    const ctrl = controllerRef.current;
+    if (!ctrl) return;
+    setSettingsOpenInPause(false);
+    setRunSummary(null);
+    setMutationChoices([]);
+    setScreen('title');
+    ctrl.startMenuAmbience();
+  };
+
+  const activeChar = saveData ? CHARACTERS[saveData.selectedCharacter] : CHARACTERS.raven;
+
+  return (
+    <div className="relative w-full h-full overflow-hidden bg-[#0b0d0e]">
+      {/* Isolated Phaser Canvas Mount */}
+      <div
+        ref={mountRef}
+        data-testid="game-canvas-container"
+        className="absolute inset-0 pixel-canvas"
+      />
+
+      {/* TITLE SCREEN OVERLAY */}
+      {screen === 'title' && saveData && (
+        <main className="fixed inset-0 z-30 flex flex-col justify-between p-4 sm:p-8 safe-area-pad bg-gradient-to-r from-[#090b0c]/92 via-[#090b0c]/72 to-transparent">
+          {/* Top-right compact scrap & high score readout */}
+          <div className="flex items-center justify-between gap-4">
+            <div className="text-xs sm:text-sm text-[#9ca8a3] font-mono-num">
+              <span>SURVIVOR: {activeChar.name}</span>
+              <span className="mx-2" aria-hidden="true">·</span>
+              <span className="text-[#fbbf24]">{saveData.scrap} SCRAP</span>
+              {saveData.stats.highScore > 0 && (
+                <>
+                  <span className="mx-2" aria-hidden="true">·</span>
+                  <span>BEST {saveData.stats.highScore}</span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Center-Left Hero Menu Block */}
+          <div className="my-auto max-w-2xl space-y-6">
+            <TitleEmblem />
+
+            {/* Mode Selector */}
+            <div className="space-y-2">
+              <div className="text-xs font-semibold uppercase tracking-wider text-[#9ca8a3]">
+                Deployment Mode
+              </div>
+              <div className="inline-flex bg-[#121618] border border-white/12 rounded-md p-1 gap-1">
+                {MODE_LABELS.map((m) => {
+                  const active = saveData.selectedMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => handleSelectMode(m.id)}
+                      className={`px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[#76ff3a] text-[#090b0c]'
+                          : 'text-[#cbd5e1] hover:text-white'
+                      }`}
+                    >
+                      {m.name}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-[#9ca8a3]">
+                {MODE_LABELS.find((m) => m.id === saveData.selectedMode)?.desc}
+              </p>
+            </div>
+
+            {/* Primary & Secondary Actions */}
+            <div className="space-y-3">
+              <div>
+                <button
+                  type="button"
+                  data-start="true"
+                  onClick={handleStartRun}
+                  className="px-10 py-3.5 bg-[#76ff3a] hover:bg-[#8bff57] text-[#090b0c] font-display text-2xl font-extrabold tracking-wide rounded-md transition-colors cursor-pointer"
+                >
+                  PLAY
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    ['characters', 'CHARACTERS'],
+                    ['armory', 'ARMORY'],
+                    ['upgrades', 'UPGRADES'],
+                    ['statistics', 'STATISTICS'],
+                    ['settings', 'SETTINGS'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      controllerRef.current?.audio.playUiClick();
+                      setMenuModal(key);
+                    }}
+                    className="px-3.5 py-2 bg-[#14191c]/95 hover:bg-[#1e262b] border border-white/15 rounded-md text-xs sm:text-sm font-semibold text-[#e8ecea] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Flat Control Hint Footer */}
+          <div className="text-xs text-[#889690] font-mono-num">
+            WASD Move · Mouse Aim · Click Fire · R Reload · Q Switch · Space Dash · E Special · P Pause
+          </div>
+        </main>
+      )}
+
+      {/* GAMEPLAY HUD & MOBILE CONTROLS */}
+      {(screen === 'playing' || screen === 'paused' || screen === 'mutation') && saveData && (
+        <>
+          <HUD
+            hud={hud}
+            muted={saveData.settings.muted}
+            isTouchVisible={isTouchControlsVisible}
+            onToggleMute={() =>
+              handleUpdateSettings({ muted: !saveData.settings.muted })
+            }
+            onPause={() => {
+              controllerRef.current?.pauseGame();
+              setScreen('paused');
+            }}
+            onRestart={handleStartRun}
+            onSwitchWeapon={() =>
+              controllerRef.current?.inputMgr.triggerTouchAction('switch')
+            }
+          />
+          {screen === 'playing' && isTouchControlsVisible && controllerRef.current && (
+            <MobileControls
+              inputMgr={controllerRef.current.inputMgr}
+              settings={saveData.settings}
+              hud={hud}
+              onPause={() => {
+                controllerRef.current?.pauseGame();
+                setScreen('paused');
+              }}
+            />
+          )}
+        </>
+      )}
+
+      {/* MUTATION SELECTION MODAL */}
+      {screen === 'mutation' && mutationChoices.length > 0 && (
+        <MutationModal
+          level={hud.level}
+          choices={mutationChoices}
+          currentMutations={hud.mutations}
+          onSelect={(id: MutationId) => {
+            controllerRef.current?.applyMutation(id);
+            setMutationChoices([]);
+            setScreen('playing');
+          }}
+        />
+      )}
+
+      {/* PAUSE MODAL */}
+      {screen === 'paused' && !settingsOpenInPause && (
+        <PauseModal
+          onResume={() => {
+            controllerRef.current?.resumeGame();
+            setScreen('playing');
+          }}
+          onRestart={handleStartRun}
+          onOpenSettings={() => setSettingsOpenInPause(true)}
+          onExitToTitle={handleExitToTitle}
+        />
+      )}
+
+      {/* IN-PAUSE SETTINGS */}
+      {screen === 'paused' && settingsOpenInPause && saveData && (
+        <MetaModal
+          activeModal="settings"
+          saveData={saveData}
+          onClose={() => setSettingsOpenInPause(false)}
+          onSelectCharacter={handleSelectCharacter}
+          onUnlockCharacter={handleUnlockCharacter}
+          onUnlockWeapon={handleUnlockWeapon}
+          onBuyUpgrade={handleBuyUpgrade}
+          onUpdateSettings={handleUpdateSettings}
+          onResetSave={handleResetSave}
+        />
+      )}
+
+      {/* MENU META MODAL */}
+      {screen === 'title' && menuModal !== 'none' && saveData && (
+        <MetaModal
+          activeModal={menuModal}
+          saveData={saveData}
+          onClose={() => setMenuModal('none')}
+          onSelectCharacter={handleSelectCharacter}
+          onUnlockCharacter={handleUnlockCharacter}
+          onUnlockWeapon={handleUnlockWeapon}
+          onBuyUpgrade={handleBuyUpgrade}
+          onUpdateSettings={handleUpdateSettings}
+          onResetSave={handleResetSave}
+        />
+      )}
+
+      {/* GAME OVER / VICTORY MODAL */}
+      {(screen === 'gameover' || screen === 'victory') && runSummary && (
+        <RunEndModal
+          summary={runSummary}
+          onRetry={handleStartRun}
+          onExitToTitle={handleExitToTitle}
+        />
+      )}
+    </div>
+  );
+}

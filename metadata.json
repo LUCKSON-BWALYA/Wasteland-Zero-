@@ -1,0 +1,6 @@
+{
+  "name": "Wasteland Zero",
+  "description": "A fast-paced 2D top-down post-apocalyptic roguelike shooter built with Phaser 3, TypeScript, and procedural pixel art.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,451 @@
+import { useState } from 'react';
+import { CHARACTER_LIST } from '../game/data/characters';
+import { WEAPON_LIST } from '../game/data/weapons';
+import { PERMANENT_UPGRADES } from '../game/systems/SaveSystem';
+import type {
+  CharacterId,
+  ControlSettings,
+  MenuModal,
+  PermanentUpgradeId,
+  SaveData,
+  WeaponId,
+} from '../game/types';
+
+interface MetaModalProps {
+  activeModal: Exclude<MenuModal, 'none'>;
+  saveData: SaveData;
+  onClose: () => void;
+  onSelectCharacter: (id: CharacterId) => void;
+  onUnlockCharacter: (id: CharacterId) => void;
+  onUnlockWeapon: (id: WeaponId) => void;
+  onBuyUpgrade: (id: PermanentUpgradeId) => void;
+  onUpdateSettings: (partial: Partial<ControlSettings>) => void;
+  onResetSave: () => void;
+}
+
+export function MetaModal({
+  activeModal,
+  saveData,
+  onClose,
+  onSelectCharacter,
+  onUnlockCharacter,
+  onUnlockWeapon,
+  onBuyUpgrade,
+  onUpdateSettings,
+  onResetSave,
+}: MetaModalProps) {
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  const titles: Record<Exclude<MenuModal, 'none'>, string> = {
+    characters: 'SURVIVOR ROSTER',
+    armory: 'WASTELAND ARMORY',
+    upgrades: 'FIELD UPGRADES',
+    statistics: 'COMBAT RECORD',
+    settings: 'CONTROLS & AUDIO',
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={titles[activeModal]}
+      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-3 sm:p-6 safe-area-pad"
+    >
+      <div className="w-full max-w-4xl max-h-[90vh] bg-[#111517] border border-white/15 rounded-lg flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-white/10 shrink-0">
+          <div className="flex items-baseline gap-4">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#f4f7f5]">
+              {titles[activeModal]}
+            </h2>
+            <span className="font-mono-num text-sm font-semibold text-[#fbbf24]">
+              {saveData.scrap} SCRAP
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-3.5 py-1.5 bg-[#1c2326] hover:bg-[#263034] border border-white/15 rounded-md text-sm font-semibold text-[#e8ecea] cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="p-5 overflow-y-auto wz-scroll flex-1">
+          {activeModal === 'characters' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {CHARACTER_LIST.map((c) => {
+                const unlocked = saveData.unlockedCharacters.includes(c.id);
+                const selected = saveData.selectedCharacter === c.id;
+                const canAfford = saveData.scrap >= c.unlockCost;
+                return (
+                  <div
+                    key={c.id}
+                    className={`bg-[#171d20] border rounded-md p-4 flex flex-col justify-between ${
+                      selected ? 'border-[#76ff3a]' : 'border-white/12'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className="w-3.5 h-3.5 rounded-xs shrink-0"
+                            style={{ backgroundColor: c.primaryColor }}
+                          />
+                          <h3 className="font-display text-2xl font-bold text-[#f4f7f5]">
+                            {c.name}
+                          </h3>
+                        </div>
+                        <span className="text-xs font-medium text-[#9ca8a3]">
+                          {c.role}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-4 text-xs font-mono-num text-[#cbd5e1] mt-2.5">
+                        <span>HP {c.maxHp}</span>
+                        <span>SPD {c.moveSpeed}</span>
+                        <span>DMG {Math.round(c.damageMultiplier * 100)}%</span>
+                      </div>
+
+                      <div className="mt-3 space-y-1.5 text-xs text-[#b7c2bd]">
+                        <p>
+                          <strong className="text-[#f4f7f5]">{c.passiveName}:</strong>{' '}
+                          {c.passiveDesc}
+                        </p>
+                        <p>
+                          <strong className="text-[#76ff3a]">{c.specialName}:</strong>{' '}
+                          {c.specialDesc} ({c.specialCooldown}s)
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 pt-3 border-t border-white/10">
+                      {unlocked ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectCharacter(c.id)}
+                          disabled={selected}
+                          className={`w-full py-2 px-3 rounded-md text-sm font-bold cursor-pointer ${
+                            selected
+                              ? 'bg-[#76ff3a]/20 text-[#76ff3a] border border-[#76ff3a]/50 cursor-default'
+                              : 'bg-[#76ff3a] hover:bg-[#8bff57] text-[#090b0c]'
+                          }`}
+                        >
+                          {selected ? 'Selected for Deployment' : 'Select Survivor'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!canAfford}
+                          onClick={() => onUnlockCharacter(c.id)}
+                          className={`w-full py-2 px-3 rounded-md text-sm font-bold ${
+                            canAfford
+                              ? 'bg-[#f59e0b] hover:bg-[#fbbf24] text-[#090b0c] cursor-pointer'
+                              : 'bg-[#1c2326] text-[#64748b] cursor-not-allowed'
+                          }`}
+                        >
+                          Unlock ({c.unlockCost} Scrap)
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {activeModal === 'armory' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {WEAPON_LIST.map((w) => {
+                const unlocked = saveData.unlockedWeapons.includes(w.id);
+                const canAfford = saveData.scrap >= w.unlockCost;
+                return (
+                  <div
+                    key={w.id}
+                    className="bg-[#171d20] border border-white/12 rounded-md p-4 flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <h3 className="font-display text-xl font-bold text-[#f4f7f5]">
+                          {w.name}
+                        </h3>
+                        <span className="text-xs text-[#9ca8a3]">{w.role}</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs font-mono-num text-[#cbd5e1] mt-2.5">
+                        <span>DMG: {w.damage}{w.pellets > 1 ? ` x${w.pellets}` : ''}</span>
+                        <span>ROF: {w.fireRate}/s</span>
+                        <span>MAG: {w.magSize}</span>
+                        <span>RLD: {w.reloadTime}s</span>
+                      </div>
+                    </div>
+                    <div className="mt-3 pt-2.5 border-t border-white/10">
+                      {unlocked ? (
+                        <span className="text-xs font-semibold text-[#76ff3a]">
+                          Unlocked in Drop Pool
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!canAfford}
+                          onClick={() => onUnlockWeapon(w.id)}
+                          className={`w-full py-1.5 px-3 rounded-md text-xs font-bold ${
+                            canAfford
+                              ? 'bg-[#f59e0b] hover:bg-[#fbbf24] text-[#090b0c] cursor-pointer'
+                              : 'bg-[#1c2326] text-[#64748b] cursor-not-allowed'
+                          }`}
+                        >
+                          Unlock Blueprint ({w.unlockCost} Scrap)
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {activeModal === 'upgrades' && (
+            <div className="space-y-3">
+              {PERMANENT_UPGRADES.map((u) => {
+                const rank = saveData.permanentUpgrades[u.id];
+                const maxed = rank >= u.maxLevel;
+                const cost = u.baseCost + rank * u.costStep;
+                const canAfford = !maxed && saveData.scrap >= cost;
+                return (
+                  <div
+                    key={u.id}
+                    className="bg-[#171d20] border border-white/12 rounded-md p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-baseline gap-3">
+                        <h3 className="font-display text-xl font-bold text-[#f4f7f5]">
+                          {u.name}
+                        </h3>
+                        <span className="font-mono-num text-xs text-[#76ff3a]">
+                          Rank {rank}/{u.maxLevel}
+                        </span>
+                      </div>
+                      <p className="text-sm text-[#9ca8a3] mt-0.5">{u.desc}</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canAfford}
+                      onClick={() => onBuyUpgrade(u.id)}
+                      className={`py-2 px-4 rounded-md text-sm font-bold shrink-0 ${
+                        maxed
+                          ? 'bg-[#1c2326] text-[#76ff3a] cursor-default'
+                          : canAfford
+                            ? 'bg-[#f59e0b] hover:bg-[#fbbf24] text-[#090b0c] cursor-pointer'
+                            : 'bg-[#1c2326] text-[#64748b] cursor-not-allowed'
+                      }`}
+                    >
+                      {maxed ? 'Maxed' : `Upgrade (${cost} Scrap)`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {activeModal === 'statistics' && (
+            <div className="space-y-5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 font-mono-num">
+                <div className="bg-[#171d20] border border-white/12 rounded-md p-4">
+                  <div className="text-xs text-[#9ca8a3]">High Score</div>
+                  <div className="text-2xl font-bold text-[#76ff3a] mt-1">
+                    {saveData.stats.highScore}
+                  </div>
+                </div>
+                <div className="bg-[#171d20] border border-white/12 rounded-md p-4">
+                  <div className="text-xs text-[#9ca8a3]">Best Wave</div>
+                  <div className="text-2xl font-bold text-[#f4f7f5] mt-1">
+                    {saveData.stats.bestWave}
+                  </div>
+                </div>
+                <div className="bg-[#171d20] border border-white/12 rounded-md p-4">
+                  <div className="text-xs text-[#9ca8a3]">Best Survival</div>
+                  <div className="text-2xl font-bold text-[#f4f7f5] mt-1">
+                    {Math.floor(saveData.stats.bestSurvivalSeconds / 60)}m{' '}
+                    {saveData.stats.bestSurvivalSeconds % 60}s
+                  </div>
+                </div>
+                <div className="bg-[#171d20] border border-white/12 rounded-md p-4">
+                  <div className="text-xs text-[#9ca8a3]">Runs Played</div>
+                  <div className="text-2xl font-bold text-[#f4f7f5] mt-1">
+                    {saveData.stats.runsPlayed}
+                  </div>
+                </div>
+                <div className="bg-[#171d20] border border-white/12 rounded-md p-4">
+                  <div className="text-xs text-[#9ca8a3]">Total Kills</div>
+                  <div className="text-2xl font-bold text-[#f4f7f5] mt-1">
+                    {saveData.stats.totalKills}
+                  </div>
+                </div>
+                <div className="bg-[#171d20] border border-white/12 rounded-md p-4">
+                  <div className="text-xs text-[#9ca8a3]">Bosses Defeated</div>
+                  <div className="text-2xl font-bold text-[#fbbf24] mt-1">
+                    {saveData.stats.bossesDefeated}
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-white/10 flex items-center justify-between gap-4">
+                <span className="text-xs text-[#9ca8a3]">
+                  Progress is stored locally on this device.
+                </span>
+                {!confirmReset ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(true)}
+                    className="px-3.5 py-1.5 border border-[#ef4444]/40 text-[#fca5a5] hover:bg-[#ef4444]/15 rounded-md text-xs font-semibold cursor-pointer"
+                  >
+                    Reset Save Data
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onResetSave();
+                        setConfirmReset(false);
+                      }}
+                      className="px-3.5 py-1.5 bg-[#ef4444] text-white rounded-md text-xs font-bold cursor-pointer"
+                    >
+                      Confirm Reset
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(false)}
+                      className="px-3 py-1.5 bg-[#1c2326] text-[#e8ecea] rounded-md text-xs font-semibold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeModal === 'settings' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="bg-[#171d20] border border-white/12 rounded-md p-4 flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <div className="text-sm font-semibold text-[#f4f7f5]">Auto-Fire</div>
+                    <div className="text-xs text-[#9ca8a3]">
+                      Automatically target and shoot nearby hostiles
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={saveData.settings.autoFire}
+                    onChange={(e) => onUpdateSettings({ autoFire: e.target.checked })}
+                    className="w-5 h-5 accent-[#76ff3a]"
+                  />
+                </label>
+
+                <label className="bg-[#171d20] border border-white/12 rounded-md p-4 flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <div className="text-sm font-semibold text-[#f4f7f5]">Swap Sticks</div>
+                    <div className="text-xs text-[#9ca8a3]">
+                      Flip movement and aiming sides on touchscreens
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={saveData.settings.swapSticks}
+                    onChange={(e) => onUpdateSettings({ swapSticks: e.target.checked })}
+                    className="w-5 h-5 accent-[#76ff3a]"
+                  />
+                </label>
+
+                <div className="bg-[#171d20] border border-white/12 rounded-md p-4">
+                  <div className="text-sm font-semibold text-[#f4f7f5] mb-2">
+                    Touch Controls Visibility
+                  </div>
+                  <div className="flex gap-1.5">
+                    {(['auto', 'always', 'off'] as const).map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => onUpdateSettings({ showTouchControls: opt })}
+                        className={`flex-1 py-1.5 text-xs font-semibold rounded-md capitalize cursor-pointer ${
+                          saveData.settings.showTouchControls === opt
+                            ? 'bg-[#76ff3a] text-[#090b0c]'
+                            : 'bg-[#111517] text-[#9ca8a3] hover:text-white'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-[#171d20] border border-white/12 rounded-md p-4">
+                  <div className="flex justify-between text-sm font-semibold text-[#f4f7f5] mb-2">
+                    <span>Joystick Sensitivity</span>
+                    <span className="font-mono-num text-[#76ff3a]">
+                      {saveData.settings.joystickSensitivity.toFixed(1)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0.5"
+                    max="2.0"
+                    step="0.1"
+                    value={saveData.settings.joystickSensitivity}
+                    onChange={(e) =>
+                      onUpdateSettings({ joystickSensitivity: parseFloat(e.target.value) })
+                    }
+                    className="w-full accent-[#76ff3a]"
+                  />
+                </div>
+
+                <div className="bg-[#171d20] border border-white/12 rounded-md p-4">
+                  <div className="flex justify-between text-sm font-semibold text-[#f4f7f5] mb-2">
+                    <span>Music Volume</span>
+                    <span className="font-mono-num text-[#76ff3a]">
+                      {Math.round(saveData.settings.musicVolume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    value={saveData.settings.musicVolume}
+                    onChange={(e) =>
+                      onUpdateSettings({ musicVolume: parseFloat(e.target.value) })
+                    }
+                    className="w-full accent-[#76ff3a]"
+                  />
+                </div>
+
+                <div className="bg-[#171d20] border border-white/12 rounded-md p-4">
+                  <div className="flex justify-between text-sm font-semibold text-[#f4f7f5] mb-2">
+                    <span>SFX Volume</span>
+                    <span className="font-mono-num text-[#76ff3a]">
+                      {Math.round(saveData.settings.sfxVolume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    value={saveData.settings.sfxVolume}
+                    onChange={(e) =>
+                      onUpdateSettings({ sfxVolume: parseFloat(e.target.value) })
+                    }
+                    className="w-full accent-[#76ff3a]"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
