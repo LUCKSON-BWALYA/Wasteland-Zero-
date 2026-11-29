@@ -1,4 +1,4 @@
-import { CHARACTERS } from '../data/characters';
+import { CHARACTERS, getVariantById } from '../data/characters';
 import { MUTATIONS, MUTATION_LIST } from '../data/mutations';
 import { REGION_ORDER, REGIONS } from '../data/regions';
 import { RARITY_MULTIPLIERS, WEAPONS } from '../data/weapons';
@@ -208,11 +208,11 @@ export function generateArenaLayout(
   const floorVariants: number[][] = Array.from({ length: rows }, (_, y) =>
     Array.from({ length: cols }, (__, x) => {
       const r = rng();
-      if (r < 0.42) return 0;
-      if (r < 0.72) return 1;
-      if (r < 0.84) return 2;
-      if (r < 0.92) return 3;
-      if (r < 0.97) return 4;
+      if (r < 0.44) return 0;
+      if (r < 0.75) return 1;
+      if (r < 0.86) return 2;
+      if (r < 0.93) return 3;
+      if (r < 0.975) return 4;
       return (x + y) % 2 === 0 ? 5 : 2;
     }),
   );
@@ -272,6 +272,13 @@ export interface ComputedPlayerStats {
   fireRateMultiplier: number;
   knockbackMultiplier: number;
   ammoYieldMultiplier: number;
+  scrapMultiplier: number;
+  cooldownMultiplier: number;
+  projectileSpeedMultiplier: number;
+  projectileRangeMultiplier: number;
+  eliteBossDamageMultiplier: number;
+  healOnKill: number;
+  nuclearSpecialBlast: boolean;
   regenPerSecond: number;
   maxShield: number;
   explosiveBlastRatio: number;
@@ -286,8 +293,14 @@ export function computePlayerStats(
   mutations: Partial<Record<MutationId, number>>,
   upgrades: PermanentUpgradesState,
   currentHpRatio: number,
+  variantId?: string | null,
+  evolutionRank = 0,
 ): ComputedPlayerStats {
   const char = CHARACTERS[characterId];
+  const variant = getVariantById(variantId);
+  const perk = variant?.perkId ?? 'standard';
+  const clampedRank = Math.max(0, Math.min(3, Math.floor(evolutionRank)));
+
   const vitalityStacks = mutations.extra_vitality ?? 0;
   const heavyStacks = mutations.heavy_impact ?? 0;
   const reloadStacks = mutations.rapid_reload ?? 0;
@@ -300,27 +313,55 @@ export function computePlayerStats(
   const ammoStacks = mutations.ammo_scavenger ?? 0;
 
   const adrenalineActive = adrenalineStacks > 0 && currentHpRatio <= 0.5;
+  const bloodReaperActive = perk === 'blood_reaper' && currentHpRatio <= 0.55;
 
-  const maxHp = char.maxHp + upgrades.hull_plating * 12 + vitalityStacks * 30;
+  const maxHp =
+    char.maxHp +
+    clampedRank * 8 +
+    upgrades.hull_plating * 12 +
+    vitalityStacks * 30 +
+    (perk === 'juggernaut' ? 20 : 0);
+
   const moveSpeed =
-    (char.moveSpeed + upgrades.field_boots * 10) *
-    (adrenalineActive ? 1 + 0.22 * adrenalineStacks : 1);
+    (char.moveSpeed + clampedRank * 3 + upgrades.field_boots * 10) *
+    (adrenalineActive ? 1 + 0.22 * adrenalineStacks : 1) *
+    (perk === 'void_walker' ? 1.08 : 1);
 
   const damageMultiplier =
     char.damageMultiplier *
+    (1 + clampedRank * 0.04) *
     (1 + upgrades.weapon_calibration * 0.06) *
-    (1 + heavyStacks * 0.18);
+    (1 + heavyStacks * 0.18) *
+    (bloodReaperActive ? 1.22 : 1);
 
   const reloadMultiplier = Math.max(0.35, Math.pow(0.75, reloadStacks));
-  const critChance = Math.min(0.75, critStacks * 0.12);
-  const critMultiplier = 1.85;
-  const fireRateMultiplier = adrenalineActive ? 1 + 0.18 * adrenalineStacks : 1;
-  const knockbackMultiplier = 1 + heavyStacks * 0.25;
-  const ammoYieldMultiplier = 1 + ammoStacks * 0.45;
+  const baseCrit = characterId === 'nyx' ? 0.16 : 0;
+  const critChance = Math.min(0.8, baseCrit + critStacks * 0.12);
+  const critMultiplier = characterId === 'zero' ? 2.2 : 1.85;
+  const fireRateMultiplier =
+    (adrenalineActive ? 1 + 0.18 * adrenalineStacks : 1) *
+    (perk === 'scavenger_gold' ? 1.1 : 1);
+
+  const knockbackMultiplier =
+    (1 + heavyStacks * 0.25) * (characterId === 'brute' ? 1.25 : 1);
+  const ammoYieldMultiplier =
+    (1 + ammoStacks * 0.45) * (characterId === 'patch' ? 1.25 : 1);
+  const scrapMultiplier =
+    (characterId === 'patch' ? 1.35 : 1) *
+    (perk === 'juggernaut' ? 1.15 : perk === 'scavenger_gold' ? 1.2 : 1);
+
+  const cooldownMultiplier = characterId === 'echo' ? 0.8 : 1;
+  const projectileSpeedMultiplier = characterId === 'zero' ? 1.2 : 1;
+  const projectileRangeMultiplier = characterId === 'zero' ? 1.15 : 1;
+  const eliteBossDamageMultiplier = characterId === 'morph' ? 1.25 : 1;
+  const healOnKill = perk === 'blood_reaper' ? 4 : 0;
+  const nuclearSpecialBlast = perk === 'nuclear_ghost' || perk === 'void_walker';
+
   const regenPerSecond = regenStacks * 2.0;
   const maxShield = shieldStacks * 28;
+  const damageMitigation =
+    characterId === 'brute' ? 0.22 : characterId === 'unit09' ? 0.15 : 0;
   const explosiveBlastRatio = explosiveStacks > 0 ? 0.25 * explosiveStacks : 0;
-  const damageMitigation = characterId === 'unit09' ? 0.15 : 0;
   const magnetRadius = 72 + upgrades.salvage_magnet * 22;
   const reserveBonusRatio = 1 + upgrades.reserve_ammo * 0.15;
 
@@ -334,6 +375,13 @@ export function computePlayerStats(
     fireRateMultiplier,
     knockbackMultiplier,
     ammoYieldMultiplier,
+    scrapMultiplier,
+    cooldownMultiplier,
+    projectileSpeedMultiplier,
+    projectileRangeMultiplier,
+    eliteBossDamageMultiplier,
+    healOnKill,
+    nuclearSpecialBlast,
     regenPerSecond,
     maxShield,
     explosiveBlastRatio,

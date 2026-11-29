@@ -1,4 +1,11 @@
-import { CHARACTERS } from '../data/characters';
+import {
+  CHARACTERS,
+  CHARACTER_VARIANTS,
+  DEFAULT_UNLOCKED_VARIANTS,
+  EVOLUTION_COSTS,
+  getDefaultVariantId,
+  getVariantById,
+} from '../data/characters';
 import { WEAPONS } from '../data/weapons';
 import type {
   CharacterId,
@@ -64,12 +71,17 @@ export const PERMANENT_UPGRADES: Array<{
 
 export function createDefaultSaveData(): SaveData {
   return {
-    version: 1,
+    version: 2,
     scrap: 0,
     selectedCharacter: 'raven',
     selectedMode: 'survival',
     unlockedCharacters: ['raven'],
     unlockedWeapons: ['revolver', 'shotgun', 'assault_rifle', 'smg'],
+    selectedVariants: {
+      raven: 'raven_standard',
+    },
+    unlockedVariants: [...DEFAULT_UNLOCKED_VARIANTS],
+    survivorRanks: {},
     permanentUpgrades: {
       hull_plating: 0,
       weapon_calibration: 0,
@@ -113,9 +125,14 @@ export class SaveSystem {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaults;
       const parsed = JSON.parse(raw) as Partial<SaveData>;
+      const mergedUnlockedVariants = new Set<string>([
+        ...defaults.unlockedVariants,
+        ...(Array.isArray(parsed.unlockedVariants) ? parsed.unlockedVariants : []),
+      ]);
       return {
         ...defaults,
         ...parsed,
+        version: 2,
         permanentUpgrades: {
           ...defaults.permanentUpgrades,
           ...(parsed.permanentUpgrades ?? {}),
@@ -127,6 +144,14 @@ export class SaveSystem {
         stats: {
           ...defaults.stats,
           ...(parsed.stats ?? {}),
+        },
+        selectedVariants: {
+          ...defaults.selectedVariants,
+          ...(parsed.selectedVariants ?? {}),
+        },
+        unlockedVariants: Array.from(mergedUnlockedVariants),
+        survivorRanks: {
+          ...(parsed.survivorRanks ?? {}),
         },
         unlockedCharacters: Array.isArray(parsed.unlockedCharacters)
           ? parsed.unlockedCharacters
@@ -152,6 +177,18 @@ export class SaveSystem {
     return this.data;
   }
 
+  getSelectedVariantId(charId: CharacterId = this.data.selectedCharacter): string {
+    const vId = this.data.selectedVariants[charId];
+    if (vId && this.data.unlockedVariants.includes(vId)) {
+      return vId;
+    }
+    return getDefaultVariantId(charId);
+  }
+
+  getSurvivorRank(charId: CharacterId): number {
+    return this.data.survivorRanks[charId] ?? 0;
+  }
+
   updateSettings(partial: Partial<ControlSettings>): SaveData {
     this.data.settings = { ...this.data.settings, ...partial };
     this.save();
@@ -161,9 +198,53 @@ export class SaveSystem {
   selectCharacter(id: CharacterId): SaveData {
     if (this.data.unlockedCharacters.includes(id)) {
       this.data.selectedCharacter = id;
+      if (!this.data.selectedVariants[id]) {
+        this.data.selectedVariants[id] = getDefaultVariantId(id);
+      }
       this.save();
     }
     return this.data;
+  }
+
+  selectVariant(charId: CharacterId, variantId: string): SaveData {
+    const v = getVariantById(variantId);
+    if (!v || v.characterId !== charId) return this.data;
+    if (v.unlockType === 'default' || this.data.unlockedVariants.includes(variantId)) {
+      this.data.selectedVariants[charId] = variantId;
+      this.save();
+    }
+    return this.data;
+  }
+
+  unlockVariantWithScrap(variantId: string): { ok: boolean; data: SaveData } {
+    const v = getVariantById(variantId);
+    if (!v) return { ok: false, data: this.data };
+    if (this.data.unlockedVariants.includes(variantId)) {
+      this.data.selectedVariants[v.characterId] = variantId;
+      this.save();
+      return { ok: true, data: this.data };
+    }
+    const cost = v.unlockCost ?? 120;
+    if (this.data.scrap < cost) return { ok: false, data: this.data };
+    this.data.scrap -= cost;
+    this.data.unlockedVariants.push(variantId);
+    this.data.selectedVariants[v.characterId] = variantId;
+    this.save();
+    return { ok: true, data: this.data };
+  }
+
+  evolveSurvivor(charId: CharacterId): { ok: boolean; data: SaveData } {
+    if (!this.data.unlockedCharacters.includes(charId)) {
+      return { ok: false, data: this.data };
+    }
+    const rank = this.getSurvivorRank(charId);
+    if (rank >= EVOLUTION_COSTS.length) return { ok: false, data: this.data };
+    const cost = EVOLUTION_COSTS[rank];
+    if (this.data.scrap < cost) return { ok: false, data: this.data };
+    this.data.scrap -= cost;
+    this.data.survivorRanks[charId] = rank + 1;
+    this.save();
+    return { ok: true, data: this.data };
   }
 
   selectMode(mode: GameMode): SaveData {
@@ -183,6 +264,9 @@ export class SaveSystem {
     this.data.scrap -= cost;
     this.data.unlockedCharacters.push(id);
     this.data.selectedCharacter = id;
+    if (!this.data.selectedVariants[id]) {
+      this.data.selectedVariants[id] = getDefaultVariantId(id);
+    }
     this.save();
     return { ok: true, data: this.data };
   }
@@ -227,12 +311,35 @@ export class SaveSystem {
       this.data.stats.bestSurvivalSeconds,
       Math.round(summary.elapsedSeconds),
     );
+
+    const newlyUnlockedVariants: string[] = [];
+    for (const v of CHARACTER_VARIANTS) {
+      if (this.data.unlockedVariants.includes(v.id)) continue;
+      const charMatches = v.characterId === summary.characterId;
+      if (v.unlockType === 'wave' && v.unlockWave && summary.wave >= v.unlockWave) {
+        if (charMatches || v.characterId === 'raven') {
+          this.data.unlockedVariants.push(v.id);
+          newlyUnlockedVariants.push(v.name);
+        }
+      } else if (
+        v.unlockType === 'boss' &&
+        v.unlockBosses &&
+        summary.bossesDefeated >= v.unlockBosses
+      ) {
+        if (charMatches || (v.characterId === 'raven' && summary.victory)) {
+          this.data.unlockedVariants.push(v.id);
+          newlyUnlockedVariants.push(v.name);
+        }
+      }
+    }
+
     this.save();
 
     return {
       ...summary,
       highScore: this.data.stats.highScore,
       isNewBest,
+      newlyUnlockedVariants,
     };
   }
 

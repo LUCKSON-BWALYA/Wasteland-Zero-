@@ -1,4 +1,4 @@
-import { CHARACTERS } from '../game/data/characters';
+import { CHARACTERS, getVariantById } from '../game/data/characters';
 import type { MutationDef, MutationId, RunSummary } from '../game/types';
 
 interface MutationModalProps {
@@ -147,6 +147,9 @@ export function RunEndModal({ summary, onRetry, onExitToTitle }: RunEndModalProp
   const mins = Math.floor(summary.elapsedSeconds / 60);
   const secs = Math.floor(summary.elapsedSeconds % 60);
   const charName = CHARACTERS[summary.characterId].name;
+  const variantName = getVariantById(summary.variantId)?.name;
+  const displayChar =
+    variantName && variantName !== 'Standard' ? `${charName} (${variantName})` : charName;
 
   return (
     <div
@@ -165,7 +168,7 @@ export function RunEndModal({ summary, onRetry, onExitToTitle }: RunEndModalProp
             {summary.victory ? 'CORE STABILIZED' : 'SIGNAL LOST'}
           </h2>
           <p className="text-sm text-[#9ca8a3] mt-1">
-            {charName} · {summary.mode.toUpperCase()} · {summary.regionName}
+            {displayChar} · {summary.mode.toUpperCase()} · {summary.regionName}
           </p>
         </div>
 
@@ -199,7 +202,7 @@ export function RunEndModal({ summary, onRetry, onExitToTitle }: RunEndModalProp
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-[#9ca8a3] mb-5 font-mono-num">
+        <div className="flex items-center justify-between text-xs text-[#9ca8a3] mb-4 font-mono-num">
           <span>Survival Time: {mins}m {secs}s</span>
           {summary.bossHpRemainingPct !== undefined && !summary.victory && (
             <span className="text-[#fca5a5]">
@@ -207,6 +210,12 @@ export function RunEndModal({ summary, onRetry, onExitToTitle }: RunEndModalProp
             </span>
           )}
         </div>
+
+        {summary.newlyUnlockedVariants && summary.newlyUnlockedVariants.length > 0 && (
+          <div className="mb-4 bg-[#182218] border border-[#76ff3a]/50 rounded-md px-3 py-2 text-xs text-[#bef264]">
+            Variant Unlocked: {summary.newlyUnlockedVariants.join(', ')}
+          </div>
+        )}
 
         <div className="flex flex-col sm:flex-row gap-2.5">
           <button

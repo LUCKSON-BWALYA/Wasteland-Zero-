@@ -16,7 +16,41 @@ export type MenuModal =
 
 export type GameMode = 'survival' | 'campaign' | 'endless';
 
-export type CharacterId = 'raven' | 'vex' | 'toxin' | 'unit09';
+export type CharacterId =
+  | 'raven'
+  | 'vex'
+  | 'toxin'
+  | 'unit09'
+  | 'nyx'
+  | 'brute'
+  | 'patch'
+  | 'morph'
+  | 'zero'
+  | 'echo';
+
+export type VariantUnlockType = 'default' | 'wave' | 'boss' | 'scrap';
+
+export interface CharacterVariantDef {
+  id: string;
+  characterId: CharacterId;
+  name: string;
+  unlockType: VariantUnlockType;
+  unlockWave?: number;
+  unlockBosses?: number;
+  unlockCost?: number;
+  unlockLabel: string;
+  summary: string;
+  accentColor: string;
+  /** Gameplay perk identifier handled cleanly by rules/scene */
+  perkId:
+    | 'standard'
+    | 'blood_reaper'
+    | 'nuclear_ghost'
+    | 'overdrive'
+    | 'juggernaut'
+    | 'scavenger_gold'
+    | 'void_walker';
+}
 
 export type WeaponId =
   | 'revolver'
@@ -217,6 +251,9 @@ export interface SaveData {
   selectedMode: GameMode;
   unlockedCharacters: CharacterId[];
   unlockedWeapons: WeaponId[];
+  selectedVariants: Partial<Record<CharacterId, string>>;
+  unlockedVariants: string[];
+  survivorRanks: Partial<Record<CharacterId, number>>;
   permanentUpgrades: PermanentUpgradesState;
   settings: ControlSettings;
   stats: {
@@ -287,6 +324,7 @@ export interface RunSummary {
   victory: boolean;
   mode: GameMode;
   characterId: CharacterId;
+  variantId?: string;
   regionName: string;
   wave: number;
   level: number;
@@ -298,4 +336,5 @@ export interface RunSummary {
   highScore: number;
   isNewBest: boolean;
   bossHpRemainingPct?: number;
+  newlyUnlockedVariants?: string[];
 }

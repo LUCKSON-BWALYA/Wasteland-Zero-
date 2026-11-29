@@ -70,10 +70,11 @@ export class GameController {
     }
   }
 
-  startNewRun(mode: GameMode, characterId: CharacterId): void {
+  startNewRun(mode: GameMode, characterId: CharacterId, variantId?: string): void {
     if (!this.game) return;
     this.audio.unlock();
     this.inputMgr.clearAll();
+    const resolvedVariantId = variantId ?? this.saveSys.getSelectedVariantId(characterId);
 
     if (this.game.scene.isActive('MenuBackgroundScene')) {
       this.game.scene.stop('MenuBackgroundScene');
@@ -81,7 +82,7 @@ export class GameController {
 
     if (this.game.scene.isActive('GameScene')) {
       const gs = this.game.scene.getScene('GameScene') as GameScene;
-      gs.restartRun(mode, characterId);
+      gs.restartRun(mode, characterId, resolvedVariantId);
       gs.setPaused(false);
     } else {
       this.game.scene.start('GameScene', {
@@ -91,6 +92,7 @@ export class GameController {
         callbacks: this.callbacks,
         mode,
         characterId,
+        variantId: resolvedVariantId,
       });
     }
   }

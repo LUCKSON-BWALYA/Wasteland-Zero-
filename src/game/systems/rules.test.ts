@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { CHARACTER_LIST, CHARACTER_VARIANTS } from '../data/characters';
 import {
   calculateProjectileDamage,
   computePlayerStats,
@@ -117,4 +118,54 @@ test('wave progression and region assignment scale across modes', () => {
   assert.ok(wave6.hpScale > wave1.hpScale);
   assert.ok(getXpThreshold(3) > getXpThreshold(1));
   assert.ok(['common', 'uncommon', 'rare', 'epic', 'legendary'].includes(rollWeaponRarity(5)));
+});
+
+test('Phase B roster has 10 survivors, variants, and evolution scaling', () => {
+  assert.equal(CHARACTER_LIST.length, 10);
+  assert.ok(CHARACTER_VARIANTS.length >= 20);
+
+  const emptyUpgrades = {
+    hull_plating: 0,
+    weapon_calibration: 0,
+    field_boots: 0,
+    salvage_magnet: 0,
+    reserve_ammo: 0,
+  };
+
+  const nyx = computePlayerStats('nyx', {}, emptyUpgrades, 1.0);
+  assert.equal(nyx.critChance, 0.16);
+
+  const brute = computePlayerStats('brute', {}, emptyUpgrades, 1.0);
+  assert.equal(brute.damageMitigation, 0.22);
+  assert.equal(brute.knockbackMultiplier, 1.25);
+
+  const patch = computePlayerStats('patch', {}, emptyUpgrades, 1.0, 'patch_gold_rig');
+  assert.ok(Math.abs(patch.scrapMultiplier - 1.35 * 1.2) < 0.001);
+  assert.equal(patch.ammoYieldMultiplier, 1.25);
+  assert.equal(patch.fireRateMultiplier, 1.1);
+
+  const morph = computePlayerStats('morph', {}, emptyUpgrades, 1.0);
+  assert.equal(morph.eliteBossDamageMultiplier, 1.25);
+
+  const zero = computePlayerStats('zero', {}, emptyUpgrades, 1.0);
+  assert.equal(zero.critMultiplier, 2.2);
+  assert.equal(zero.projectileSpeedMultiplier, 1.2);
+  assert.equal(zero.projectileRangeMultiplier, 1.15);
+
+  const echo = computePlayerStats('echo', {}, emptyUpgrades, 1.0, 'echo_void_pulse');
+  assert.equal(echo.cooldownMultiplier, 0.8);
+  assert.equal(echo.nuclearSpecialBlast, true);
+  assert.ok(echo.moveSpeed > 240);
+
+  const bloodReaperLow = computePlayerStats('raven', {}, emptyUpgrades, 0.4, 'raven_blood_reaper', 3);
+  assert.equal(bloodReaperLow.maxHp, 110 + 24);
+  assert.equal(bloodReaperLow.healOnKill, 4);
+  assert.ok(bloodReaperLow.damageMultiplier > 1.18 * 1.12 * 1.2);
+
+  const ghost = computePlayerStats('raven', {}, emptyUpgrades, 1.0, 'raven_nuclear_ghost');
+  assert.equal(ghost.nuclearSpecialBlast, true);
+
+  const siege = computePlayerStats('unit09', {}, emptyUpgrades, 1.0, 'unit09_siege_frame');
+  assert.equal(siege.maxHp, 150 + 20);
+  assert.equal(siege.scrapMultiplier, 1.15);
 });

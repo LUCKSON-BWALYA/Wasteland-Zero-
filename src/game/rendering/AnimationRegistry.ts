@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { CHARACTER_LIST } from '../data/characters';
+import { CHARACTER_LIST, CHARACTER_VARIANTS } from '../data/characters';
 import { BOSSES, ENEMIES } from '../data/enemies';
 import { REGION_ORDER } from '../data/regions';
 import type { BossId, EnemyId } from '../types';
@@ -22,19 +22,26 @@ function defineAnim(
   });
 }
 
+function registerCharSheetAnims(scene: Phaser.Scene, prefix: string, sheet: string): void {
+  defineAnim(scene, `anim_${prefix}_idle`, sheet, 0, 1, 3, -1);
+  defineAnim(scene, `anim_${prefix}_walk`, sheet, 2, 5, 9, -1);
+  defineAnim(scene, `anim_${prefix}_run`, sheet, 6, 9, 13, -1);
+  defineAnim(scene, `anim_${prefix}_shoot`, sheet, 10, 10, 16, 0);
+  defineAnim(scene, `anim_${prefix}_reload`, sheet, 11, 12, 6, -1);
+  defineAnim(scene, `anim_${prefix}_hurt`, sheet, 13, 13, 12, 0);
+  defineAnim(scene, `anim_${prefix}_dash`, sheet, 14, 14, 14, 0);
+  defineAnim(scene, `anim_${prefix}_special`, sheet, 15, 16, 12, 0);
+  defineAnim(scene, `anim_${prefix}_death`, sheet, 17, 19, 8, 0);
+}
+
 export function registerAllAnimations(scene: Phaser.Scene): void {
-  // Character state animations
+  // Base character state animations
   for (const ch of CHARACTER_LIST) {
-    const sheet = `sheet_char_${ch.id}`;
-    defineAnim(scene, `anim_${ch.id}_idle`, sheet, 0, 1, 3, -1);
-    defineAnim(scene, `anim_${ch.id}_walk`, sheet, 2, 5, 9, -1);
-    defineAnim(scene, `anim_${ch.id}_run`, sheet, 6, 9, 13, -1);
-    defineAnim(scene, `anim_${ch.id}_shoot`, sheet, 10, 10, 16, 0);
-    defineAnim(scene, `anim_${ch.id}_reload`, sheet, 11, 12, 6, -1);
-    defineAnim(scene, `anim_${ch.id}_hurt`, sheet, 13, 13, 12, 0);
-    defineAnim(scene, `anim_${ch.id}_dash`, sheet, 14, 14, 14, 0);
-    defineAnim(scene, `anim_${ch.id}_special`, sheet, 15, 16, 12, 0);
-    defineAnim(scene, `anim_${ch.id}_death`, sheet, 17, 19, 8, 0);
+    registerCharSheetAnims(scene, ch.id, `sheet_char_${ch.id}`);
+  }
+  // Variant skin state animations
+  for (const v of CHARACTER_VARIANTS) {
+    registerCharSheetAnims(scene, v.id, `sheet_variant_${v.id}`);
   }
 
   // Enemy animations

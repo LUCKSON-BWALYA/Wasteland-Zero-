@@ -1,9 +1,10 @@
 import Phaser from 'phaser';
-import { CHARACTERS } from '../data/characters';
+import { CHARACTERS, getDefaultVariantId } from '../data/characters';
 import { BOSSES, ENEMIES } from '../data/enemies';
 import { REGIONS } from '../data/regions';
 import { RARITY_MULTIPLIERS, WEAPONS, WEAPON_LIST } from '../data/weapons';
 import { InputManager } from '../controls/InputManager';
+import { getVariantSheetKey } from '../rendering/CharacterSprites';
 import { AudioManager } from '../systems/AudioManager';
 import {
   ArenaLayout,
@@ -208,6 +209,17 @@ interface FloatingTextObj {
   text: Phaser.GameObjects.Text;
 }
 
+interface TurretObj {
+  active: boolean;
+  x: number;
+  y: number;
+  life: number;
+  fireCooldown: number;
+  angle: number;
+  baseSprite: Phaser.GameObjects.Image;
+  headSprite: Phaser.GameObjects.Image;
+}
+
 export class GameScene extends Phaser.Scene {
   private inputMgr!: InputManager;
   private saveSys!: SaveSystem;
@@ -216,6 +228,7 @@ export class GameScene extends Phaser.Scene {
 
   private mode: GameMode = 'survival';
   private characterId: CharacterId = 'raven';
+  private variantId = 'raven_standard';
 
   // Run state
   private isPaused = false;
@@ -245,6 +258,9 @@ export class GameScene extends Phaser.Scene {
   private playerShield = 0;
   private shieldRegenDelay = 0;
   private unit09ShieldTimer = 0;
+  private stealthTimer = 0;
+  private mutantFormTimer = 0;
+  private echoSpeedTimer = 0;
   private invulnTimer = 0;
   private flashTimer = 0;
   private dashTimer = 0;
@@ -314,6 +330,7 @@ export class GameScene extends Phaser.Scene {
   private decalCursor = 0;
   private ambientMotes: AmbientMote[] = [];
   private floatingTexts: FloatingTextObj[] = [];
+  private turrets: TurretObj[] = [];
 
   private hudSyncTimer = 0;
 
@@ -328,6 +345,7 @@ export class GameScene extends Phaser.Scene {
     callbacks: GameSceneCallbacks;
     mode: GameMode;
     characterId: CharacterId;
+    variantId?: string;
   }): void {
     this.inputMgr = data.inputMgr;
     this.saveSys = data.saveSys;
@@ -335,6 +353,7 @@ export class GameScene extends Phaser.Scene {
     this.callbacks = data.callbacks;
     this.mode = data.mode;
     this.characterId = data.characterId;
+    this.variantId = data.variantId ?? getDefaultVariantId(data.characterId);
   }
 
   create(): void {
@@ -367,11 +386,21 @@ export class GameScene extends Phaser.Scene {
     this.elapsedSeconds = 0;
 
     this.mutations = {};
-    const stats = computePlayerStats(this.characterId, this.mutations, save.permanentUpgrades, 1);
+    const stats = computePlayerStats(
+      this.characterId,
+      this.mutations,
+      save.permanentUpgrades,
+      1,
+      this.variantId,
+      this.saveSys.getSurvivorRank(this.characterId),
+    );
     this.playerHp = stats.maxHp;
     this.playerShield = 0;
     this.shieldRegenDelay = 0;
     this.unit09ShieldTimer = 0;
+    this.stealthTimer = 0;
+    this.mutantFormTimer = 0;
+    this.echoSpeedTimer = 0;
     this.invulnTimer = 1.0; // Safe opening spawn grace
     this.flashTimer = 0;
     this.dashTimer = 0;
@@ -620,6 +649,22 @@ export class GameScene extends Phaser.Scene {
         text,
       });
     }
+
+    this.turrets = [];
+    for (let i = 0; i < 3; i++) {
+      const baseSprite = this.add.image(-9999, -9999, 'prop_turret_base').setDepth(4).setVisible(false);
+      const headSprite = this.add.image(-9999, -9999, 'prop_turret_head').setDepth(5).setVisible(false);
+      this.turrets.push({
+        active: false,
+        x: 0,
+        y: 0,
+        life: 0,
+        fireCooldown: 0,
+        angle: 0,
+        baseSprite,
+        headSprite,
+      });
+    }
   }
 
   private clearActiveEntities(): void {
@@ -656,6 +701,11 @@ export class GameScene extends Phaser.Scene {
     }
     for (const d of this.decals) {
       d.sprite.setVisible(false);
+    }
+    for (const t of this.turrets) {
+      t.active = false;
+      t.baseSprite.setVisible(false);
+      t.headSprite.setVisible(false);
     }
   }
 
@@ -832,10 +882,11 @@ export class GameScene extends Phaser.Scene {
       .setDepth(4)
       .setVisible(false);
 
+    const sheetKey = getVariantSheetKey(this.characterId, this.variantId);
     this.playerSprite = this.add
-      .sprite(this.playerX, this.playerY, `sheet_char_${this.characterId}`)
+      .sprite(this.playerX, this.playerY, sheetKey)
       .setDepth(6);
-    this.playerSprite.play(`anim_${this.characterId}_idle`);
+    this.playerSprite.play(`anim_${this.variantId}_idle`);
 
     const activeWeapon = this.weaponSlots[this.activeSlot]!;
     this.playerWeaponSprite = this.add
@@ -937,18 +988,20 @@ export class GameScene extends Phaser.Scene {
     this.pushHudSnapshot();
   }
 
-  public restartRun(mode: GameMode, characterId: CharacterId): void {
+  public restartRun(mode: GameMode, characterId: CharacterId, variantId?: string): void {
     this.mode = mode;
     this.characterId = characterId;
+    this.variantId = variantId ?? getDefaultVariantId(characterId);
     this.clearActiveEntities();
     this.resetRunState();
     this.buildArena('dustlands', Math.floor(Math.random() * 1_000_000));
-    this.playerSprite.setTexture(`sheet_char_${this.characterId}`, 0);
+    const sheetKey = getVariantSheetKey(this.characterId, this.variantId);
+    this.playerSprite.setTexture(sheetKey, 0);
     this.playerSprite.setPosition(this.playerX, this.playerY).setAlpha(1).setScale(1);
     this.playerShadow.setPosition(this.playerX, this.playerY + 13).setVisible(true);
     this.playerLight.setPosition(this.playerX, this.playerY).setVisible(true);
-    this.playerSprite.play(`anim_${this.characterId}_idle`);
-    this.lastPlayerAnim = `anim_${this.characterId}_idle`;
+    this.playerSprite.play(`anim_${this.variantId}_idle`);
+    this.lastPlayerAnim = `anim_${this.variantId}_idle`;
     this.playerWeaponSprite.setTexture(`weapon_${this.weaponSlots[0]!.defId}`).setVisible(true);
     this.cameras.main.centerOn(this.playerX, this.playerY);
     this.startWave(1);
@@ -958,7 +1011,14 @@ export class GameScene extends Phaser.Scene {
   private getCurrentPlayerStats() {
     const save = this.saveSys.getData();
     const hpRatio = this.playerHp / Math.max(1, CHARACTERS[this.characterId].maxHp);
-    return computePlayerStats(this.characterId, this.mutations, save.permanentUpgrades, hpRatio);
+    return computePlayerStats(
+      this.characterId,
+      this.mutations,
+      save.permanentUpgrades,
+      hpRatio,
+      this.variantId,
+      this.saveSys.getSurvivorRank(this.characterId),
+    );
   }
 
   update(_time: number, delta: number): void {
@@ -1020,6 +1080,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.updatePlayer(dt);
+    this.updateTurrets(dt);
     this.updateProjectiles(dt);
     this.updateEnemies(dt);
     this.updateBoss(dt);
@@ -1063,6 +1124,9 @@ export class GameScene extends Phaser.Scene {
     if (this.shootAnimTimer > 0) this.shootAnimTimer -= dt;
     if (this.hurtAnimTimer > 0) this.hurtAnimTimer -= dt;
     if (this.specialAnimTimer > 0) this.specialAnimTimer -= dt;
+    if (this.stealthTimer > 0) this.stealthTimer -= dt;
+    if (this.mutantFormTimer > 0) this.mutantFormTimer -= dt;
+    if (this.echoSpeedTimer > 0) this.echoSpeedTimer -= dt;
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer -= dt;
       if (this.muzzleFlashTimer <= 0) {
@@ -1152,7 +1216,8 @@ export class GameScene extends Phaser.Scene {
       this.inputMgr.consumeTouchAction('dash');
     if (dashRequested && this.dashCooldown <= 0 && this.dashTimer <= 0) {
       this.dashTimer = 0.16;
-      this.dashCooldown = this.characterId === 'vex' ? 1.15 : 1.7;
+      const baseDashCd = this.characterId === 'vex' ? 1.15 : 1.7;
+      this.dashCooldown = baseDashCd * stats.cooldownMultiplier;
       this.invulnTimer = Math.max(this.invulnTimer, 0.22);
       if (Math.hypot(move.x, move.y) > 0.1) {
         this.dashDirX = move.x;
@@ -1173,17 +1238,20 @@ export class GameScene extends Phaser.Scene {
       this.activateCharacterSpecial();
     }
 
+    const activeSpeedMult =
+      (this.mutantFormTimer > 0 ? 1.3 : 1) * (this.echoSpeedTimer > 0 ? 1.24 : 1);
+
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
-      const dashSpeed = stats.moveSpeed * 3.1;
+      const dashSpeed = stats.moveSpeed * 3.1 * activeSpeedMult;
       this.playerVx = this.dashDirX * dashSpeed;
       this.playerVy = this.dashDirY * dashSpeed;
       if (Math.random() < 0.7) {
         this.spawnParticleBurst(this.playerX, this.playerY, 1, 0x38bdf8, 40);
       }
     } else {
-      const targetVx = move.x * stats.moveSpeed;
-      const targetVy = move.y * stats.moveSpeed;
+      const targetVx = move.x * stats.moveSpeed * activeSpeedMult;
+      const targetVy = move.y * stats.moveSpeed * activeSpeedMult;
       const accel = 16;
       this.playerVx += (targetVx - this.playerVx) * Math.min(1, accel * dt);
       this.playerVy += (targetVy - this.playerVy) * Math.min(1, accel * dt);
@@ -1238,21 +1306,21 @@ export class GameScene extends Phaser.Scene {
 
     // State-driven 16-bit character animation selection
     const speedMag = Math.hypot(this.playerVx, this.playerVy);
-    let desiredAnim = `anim_${this.characterId}_idle`;
+    let desiredAnim = `anim_${this.variantId}_idle`;
     if (this.dashTimer > 0) {
-      desiredAnim = `anim_${this.characterId}_dash`;
+      desiredAnim = `anim_${this.variantId}_dash`;
     } else if (this.specialAnimTimer > 0) {
-      desiredAnim = `anim_${this.characterId}_special`;
+      desiredAnim = `anim_${this.variantId}_special`;
     } else if (this.hurtAnimTimer > 0) {
-      desiredAnim = `anim_${this.characterId}_hurt`;
+      desiredAnim = `anim_${this.variantId}_hurt`;
     } else if (this.shootAnimTimer > 0) {
-      desiredAnim = `anim_${this.characterId}_shoot`;
+      desiredAnim = `anim_${this.variantId}_shoot`;
     } else if (weapon.reloading) {
-      desiredAnim = `anim_${this.characterId}_reload`;
+      desiredAnim = `anim_${this.variantId}_reload`;
     } else if (speedMag > 215) {
-      desiredAnim = `anim_${this.characterId}_run`;
+      desiredAnim = `anim_${this.variantId}_run`;
     } else if (speedMag > 24) {
-      desiredAnim = `anim_${this.characterId}_walk`;
+      desiredAnim = `anim_${this.variantId}_walk`;
     }
 
     if (desiredAnim !== this.lastPlayerAnim) {
@@ -1263,11 +1331,18 @@ export class GameScene extends Phaser.Scene {
     // Update player visuals, shadow, and radial light
     this.playerSprite.setPosition(this.playerX, this.playerY);
     this.playerSprite.setFlipX(Math.cos(this.playerAimAngle) < 0);
-    this.playerShadow.setPosition(this.playerX, this.playerY + 13);
+    this.playerSprite.setScale(this.mutantFormTimer > 0 ? 1.24 : 1);
+    this.playerShadow.setPosition(this.playerX, this.playerY + 16);
     this.playerLight.setPosition(this.playerX, this.playerY);
 
     if (this.flashTimer > 0) {
       this.playerSprite.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+    } else if (this.stealthTimer > 0) {
+      this.playerSprite.setAlpha(0.38);
+      this.playerSprite.setTintMode(Phaser.TintModes.MULTIPLY).setTint(0xc084fc);
+    } else if (this.mutantFormTimer > 0) {
+      this.playerSprite.setAlpha(1);
+      this.playerSprite.setTintMode(Phaser.TintModes.MULTIPLY).setTint(0xa3e635);
     } else if (this.invulnTimer > 0 && Math.floor(this.invulnTimer * 18) % 2 === 0) {
       this.playerSprite.setAlpha(0.55);
       this.playerSprite.clearTint().setTintMode(Phaser.TintModes.MULTIPLY);
@@ -1277,13 +1352,14 @@ export class GameScene extends Phaser.Scene {
     }
 
     const recoilKick = this.shootAnimTimer > 0 ? 3 : 0;
-    const gunDist = 14 - recoilKick;
+    const gunDist = 16 - recoilKick;
     this.playerWeaponSprite.setPosition(
       this.playerX + Math.cos(this.playerAimAngle) * gunDist,
       this.playerY + Math.sin(this.playerAimAngle) * gunDist + 2,
     );
     this.playerWeaponSprite.setRotation(this.playerAimAngle);
     this.playerWeaponSprite.setFlipY(Math.cos(this.playerAimAngle) < 0);
+    this.playerWeaponSprite.setAlpha(this.stealthTimer > 0 ? 0.45 : 1);
 
     if (this.playerShield > 0) {
       this.playerShieldRing.setPosition(this.playerX, this.playerY).setVisible(true);
@@ -1327,11 +1403,20 @@ export class GameScene extends Phaser.Scene {
 
     weapon.magAmmo -= 1;
     const rarityMult = RARITY_MULTIPLIERS[weapon.rarity];
-    const effectiveRate = def.fireRate * rarityMult.fireRate * stats.fireRateMultiplier;
+    const mutantRateBoost = this.mutantFormTimer > 0 ? 1.35 : 1;
+    const effectiveRate =
+      def.fireRate * rarityMult.fireRate * stats.fireRateMultiplier * mutantRateBoost;
     this.fireCooldown = 1 / effectiveRate;
 
     const muzzleX = this.playerX + Math.cos(this.playerAimAngle) * 20;
     const muzzleY = this.playerY + Math.sin(this.playerAimAngle) * 20;
+
+    const effectiveDmgMult =
+      stats.damageMultiplier * (this.mutantFormTimer > 0 ? 1.35 : 1);
+    const effectiveCritChance = Math.min(
+      0.95,
+      stats.critChance + (this.stealthTimer > 0 ? 0.45 : 0),
+    );
 
     for (let i = 0; i < def.pellets; i++) {
       const spreadRad = Phaser.Math.DegToRad(
@@ -1341,8 +1426,8 @@ export class GameScene extends Phaser.Scene {
       const dmgRoll = calculateProjectileDamage(
         weapon.defId,
         weapon.rarity,
-        stats.damageMultiplier,
-        stats.critChance,
+        effectiveDmgMult,
+        effectiveCritChance,
         stats.critMultiplier,
       );
 
@@ -1356,16 +1441,17 @@ export class GameScene extends Phaser.Scene {
               ? 'proj_shell'
               : 'proj_bullet';
 
+      const spd = def.projectileSpeed * stats.projectileSpeedMultiplier;
       this.spawnProjectile({
         fromPlayer: true,
         x: muzzleX,
         y: muzzleY,
-        vx: Math.cos(angle) * def.projectileSpeed,
-        vy: Math.sin(angle) * def.projectileSpeed,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd,
         damage: dmgRoll.damage,
         isCrit: dmgRoll.isCrit,
         knockback: def.knockback * stats.knockbackMultiplier,
-        rangeLeft: def.range,
+        rangeLeft: def.range * stats.projectileRangeMultiplier,
         piercingLeft: def.piercing ?? 0,
         explosiveRadius: def.explosiveRadius ?? 0,
         blastRatio: stats.explosiveBlastRatio,
@@ -1399,11 +1485,71 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private spawnTurretAt(x: number, y: number): void {
+    const slot = this.turrets.find((t) => !t.active) ?? this.turrets[0];
+    slot.active = true;
+    slot.x = x;
+    slot.y = y;
+    slot.life = 11.0;
+    slot.fireCooldown = 0.2;
+    slot.angle = this.playerAimAngle;
+    slot.baseSprite.setPosition(x, y + 6).setVisible(true);
+    slot.headSprite.setPosition(x, y).setRotation(slot.angle).setVisible(true);
+    this.spawnParticleBurst(x, y, 12, 0xfbbf24, 120);
+  }
+
+  private updateTurrets(dt: number): void {
+    const stats = this.getCurrentPlayerStats();
+    for (const t of this.turrets) {
+      if (!t.active) continue;
+      t.life -= dt;
+      if (t.life <= 0) {
+        t.active = false;
+        t.baseSprite.setVisible(false);
+        t.headSprite.setVisible(false);
+        this.spawnParticleBurst(t.x, t.y, 10, 0xfbbf24, 90);
+        continue;
+      }
+
+      if (t.fireCooldown > 0) t.fireCooldown -= dt;
+      const target = this.findNearestHostile(t.x, t.y, 380);
+      if (target) {
+        t.angle = Math.atan2(target.y - t.y, target.x - t.x);
+        t.headSprite.setRotation(t.angle);
+        t.headSprite.setFlipY(Math.cos(t.angle) < 0);
+        if (t.fireCooldown <= 0) {
+          t.fireCooldown = 0.26;
+          const mx = t.x + Math.cos(t.angle) * 14;
+          const my = t.y + Math.sin(t.angle) * 14;
+          this.spawnProjectile({
+            fromPlayer: true,
+            x: mx,
+            y: my,
+            vx: Math.cos(t.angle) * 760,
+            vy: Math.sin(t.angle) * 760,
+            damage: Math.round(16 * stats.damageMultiplier),
+            isCrit: Math.random() < stats.critChance,
+            knockback: 70,
+            rangeLeft: 420,
+            piercingLeft: 0,
+            explosiveRadius: 0,
+            blastRatio: 0,
+            isToxic: false,
+            isFlame: false,
+            texture: 'proj_bullet',
+            angle: t.angle,
+          });
+          this.audio.playShot('smg');
+        }
+      }
+    }
+  }
+
   private activateCharacterSpecial(): void {
     const char = CHARACTERS[this.characterId];
-    this.specialCooldown = char.specialCooldown;
-    this.specialAnimTimer = 0.32;
     const stats = this.getCurrentPlayerStats();
+    this.specialCooldown = char.specialCooldown * stats.cooldownMultiplier;
+    this.specialAnimTimer = 0.32;
 
     if (this.characterId === 'raven') {
       // 5-round high-velocity piercing fan
@@ -1455,7 +1601,100 @@ export class GameScene extends Phaser.Scene {
       this.audio.playLevelUp();
       this.spawnParticleBurst(this.playerX, this.playerY, 16, 0x38bdf8, 160);
       this.spawnFloatingText(this.playerX, this.playerY - 24, 'AEGIS SHIELD!', '#38bdf8');
+    } else if (this.characterId === 'nyx') {
+      this.stealthTimer = 3.2;
+      this.invulnTimer = Math.max(this.invulnTimer, 0.4);
+      this.audio.playDash();
+      this.spawnParticleBurst(this.playerX, this.playerY, 16, 0xc084fc, 140);
+      this.spawnFloatingText(this.playerX, this.playerY - 24, 'PHANTOM CLOAK!', '#c084fc');
+    } else if (this.characterId === 'brute') {
+      this.dealAreaDamage(
+        this.playerX,
+        this.playerY,
+        168,
+        Math.round(86 * stats.damageMultiplier),
+        0xfb923c,
+        true,
+      );
+      this.spawnDecal('decal_scorch', this.playerX, this.playerY, 0xffffff, 0.68);
+      this.audio.playExplosion();
+      this.addTrauma(0.48);
+      this.spawnFloatingText(this.playerX, this.playerY - 24, 'TECTONIC SLAM!', '#fb923c');
+    } else if (this.characterId === 'patch') {
+      const tx = this.playerX + Math.cos(this.playerAimAngle) * 28;
+      const ty = this.playerY + Math.sin(this.playerAimAngle) * 28;
+      const pos = this.resolveCircleObstacles(tx, ty, 14);
+      this.spawnTurretAt(pos.x, pos.y);
+      this.audio.playLevelUp();
+      this.spawnFloatingText(this.playerX, this.playerY - 24, 'TURRET DEPLOYED!', '#fde047');
+    } else if (this.characterId === 'morph') {
+      this.mutantFormTimer = 5.5;
+      this.audio.playLevelUp();
+      this.spawnParticleBurst(this.playerX, this.playerY, 18, 0xa3e635, 160);
+      this.spawnFloatingText(this.playerX, this.playerY - 24, 'FERAL SURGE!', '#a3e635');
+    } else if (this.characterId === 'zero') {
+      const angle = this.playerAimAngle;
+      this.spawnProjectile({
+        fromPlayer: true,
+        x: this.playerX + Math.cos(angle) * 20,
+        y: this.playerY + Math.sin(angle) * 20,
+        vx: Math.cos(angle) * 1350,
+        vy: Math.sin(angle) * 1350,
+        damage: Math.round(118 * stats.damageMultiplier),
+        isCrit: true,
+        knockback: 290,
+        rangeLeft: 950,
+        piercingLeft: 6,
+        explosiveRadius: 0,
+        blastRatio: stats.explosiveBlastRatio,
+        isToxic: false,
+        isFlame: false,
+        texture: 'proj_energy',
+        angle,
+      });
+      this.audio.playShot('sniper_rifle');
+      this.addTrauma(0.32);
+      this.spawnFloatingText(this.playerX, this.playerY - 24, 'RAIL PIERCER!', '#93c5fd');
+    } else if (this.characterId === 'echo') {
+      this.echoSpeedTimer = 1.9;
+      this.dealAreaDamage(
+        this.playerX,
+        this.playerY,
+        185,
+        Math.round(52 * stats.damageMultiplier),
+        0x5eead4,
+        true,
+      );
+      for (const p of this.projectiles) {
+        if (p.active && !p.fromPlayer && Math.hypot(p.x - this.playerX, p.y - this.playerY) <= 190) {
+          p.active = false;
+          p.sprite.setVisible(false);
+          this.spawnParticleBurst(p.x, p.y, 4, 0x5eead4, 80);
+        }
+      }
+      this.audio.playExplosion();
+      this.addTrauma(0.28);
+      this.spawnFloatingText(this.playerX, this.playerY - 24, 'SONIC PULSE!', '#5eead4');
     }
+
+    // Nuclear Ghost / Void Pulse variant perk: special attacks emit a radioactive blast!
+    if (stats.nuclearSpecialBlast) {
+      this.dealAreaDamage(
+        this.playerX,
+        this.playerY,
+        142,
+        Math.round(54 * stats.damageMultiplier),
+        0x84cc16,
+        true,
+      );
+      for (const e of this.enemies) {
+        if (e.active && Math.hypot(e.x - this.playerX, e.y - this.playerY) < 150) {
+          e.slowTimer = Math.max(e.slowTimer, 2.2);
+        }
+      }
+      this.spawnParticleBurst(this.playerX, this.playerY, 18, 0x84cc16, 175);
+    }
+
     this.pushHudSnapshot();
   }
 
@@ -1728,7 +1967,13 @@ export class GameScene extends Phaser.Scene {
     kbY: number,
     applySlow: boolean,
   ): void {
-    e.hp -= damage;
+    const stats = this.getCurrentPlayerStats();
+    const isHeavyOrElite = e.defId === 'elite' || e.defId === 'brute';
+    const finalDamage = isHeavyOrElite
+      ? Math.round(damage * stats.eliteBossDamageMultiplier)
+      : damage;
+
+    e.hp -= finalDamage;
     e.flashTimer = 0.07;
     e.vx += kbX;
     e.vy += kbY;
@@ -1739,7 +1984,7 @@ export class GameScene extends Phaser.Scene {
     this.spawnFloatingText(
       e.x,
       e.y - e.radius,
-      isCrit ? `${damage}!` : `${damage}`,
+      isCrit ? `${finalDamage}!` : `${finalDamage}`,
       isCrit ? '#facc15' : '#ffffff',
     );
 
@@ -1755,6 +2000,12 @@ export class GameScene extends Phaser.Scene {
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.025);
       this.kills += 1;
       this.score += def.scoreValue;
+
+      const killHeal = stats.healOnKill + (this.mutantFormTimer > 0 ? 3 : 0);
+      if (killHeal > 0 && this.playerHp < stats.maxHp) {
+        this.playerHp = Math.min(stats.maxHp, this.playerHp + killHeal);
+      }
+
       this.dropEnemyLoot(e);
     }
   }
@@ -1786,7 +2037,9 @@ export class GameScene extends Phaser.Scene {
 
   private damageBoss(damage: number, isCrit: boolean): void {
     if (!this.boss.active) return;
-    this.boss.hp -= damage;
+    const stats = this.getCurrentPlayerStats();
+    const finalDamage = Math.round(damage * stats.eliteBossDamageMultiplier);
+    this.boss.hp -= finalDamage;
     this.boss.flashTimer = 0.06;
     if (this.boss.hp < this.boss.maxHp * 0.5 && this.boss.phase === 1) {
       this.boss.phase = 2;
@@ -1799,7 +2052,7 @@ export class GameScene extends Phaser.Scene {
       this.spawnFloatingText(
         this.boss.x + (Math.random() - 0.5) * 24,
         this.boss.y - this.boss.radius,
-        isCrit ? `${damage}!` : `${damage}`,
+        isCrit ? `${finalDamage}!` : `${finalDamage}`,
         isCrit ? '#facc15' : '#f8fafc',
       );
     }
@@ -1886,7 +2139,7 @@ export class GameScene extends Phaser.Scene {
     if (!victory) {
       this.playerWeaponSprite.setVisible(false);
       this.playerSprite.clearTint().setTintMode(Phaser.TintModes.MULTIPLY);
-      this.playerSprite.play(`anim_${this.characterId}_death`);
+      this.playerSprite.play(`anim_${this.variantId}_death`);
     }
     this.pushHudSnapshot();
   }
@@ -1900,6 +2153,7 @@ export class GameScene extends Phaser.Scene {
       victory: this.pendingEndVictory,
       mode: this.mode,
       characterId: this.characterId,
+      variantId: this.variantId,
       regionName: REGIONS[this.regionId].name,
       wave: this.wave,
       level: this.level,
@@ -1950,12 +2204,13 @@ export class GameScene extends Phaser.Scene {
       if (e.attackCooldown > 0) e.attackCooldown -= dt;
 
       const def = ENEMIES[e.defId];
-      const dx = this.playerX - e.x;
-      const dy = this.playerY - e.y;
+      // If Nyx is cloaked in Phantom Cloak, enemies lose lock and circle confusedly
+      const dx = this.stealthTimer > 0 ? Math.cos(e.uid + this.elapsedSeconds * 1.5) * 120 : this.playerX - e.x;
+      const dy = this.stealthTimer > 0 ? Math.sin(e.uid + this.elapsedSeconds * 1.5) * 120 : this.playerY - e.y;
       const dist = Math.hypot(dx, dy) || 1;
       const nx = dx / dist;
       const ny = dy / dist;
-      const speedMult = e.slowTimer > 0 ? 0.55 : 1;
+      const speedMult = (e.slowTimer > 0 ? 0.55 : 1) * (this.stealthTimer > 0 ? 0.6 : 1);
 
       // Telegraph windup resolution
       if (e.isWindingUp) {
@@ -2528,9 +2783,10 @@ export class GameScene extends Phaser.Scene {
     if (pk.kind === 'xp') {
       this.gainXp(pk.value);
     } else if (pk.kind === 'scrap') {
-      this.scrapEarned += pk.value;
-      this.score += pk.value * 5;
-      this.spawnFloatingText(pk.x, pk.y - 10, `+${pk.value} SCRAP`, '#f59e0b');
+      const gained = Math.max(1, Math.round(pk.value * stats.scrapMultiplier));
+      this.scrapEarned += gained;
+      this.score += gained * 5;
+      this.spawnFloatingText(pk.x, pk.y - 10, `+${gained} SCRAP`, '#f59e0b');
     } else if (pk.kind === 'medkit') {
       this.playerHp = Math.min(stats.maxHp, this.playerHp + pk.value);
       this.spawnFloatingText(pk.x, pk.y - 10, `+${pk.value} HP`, '#4ade80');
@@ -2926,10 +3182,10 @@ export class GameScene extends Phaser.Scene {
       kills: this.kills,
       elapsedSeconds: this.elapsedSeconds,
       specialCooldown: Math.max(0, this.specialCooldown),
-      specialMaxCooldown: char.specialCooldown,
+      specialMaxCooldown: char.specialCooldown * stats.cooldownMultiplier,
       specialName: char.specialName,
       dashCooldown: Math.max(0, this.dashCooldown),
-      dashMaxCooldown: this.characterId === 'vex' ? 1.15 : 1.7,
+      dashMaxCooldown: (this.characterId === 'vex' ? 1.15 : 1.7) * stats.cooldownMultiplier,
       activeSlot: this.activeSlot,
       weapons: [toSnap(w0)!, toSnap(w1)],
       mutations: { ...this.mutations },

@@ -15,7 +15,7 @@ function generateRegionTiles(scene: Phaser.Scene): void {
   for (const id of REGION_ORDER) {
     const reg = REGIONS[id];
 
-    // 6 distinct 16-bit floor tile variations per region
+    // 6 seamless 16-bit floor tile variations per region (no outer grid box seams)
     for (let v = 0; v < 6; v++) {
       const key = `tile_floor_${id}_${v}`;
       if (scene.textures.exists(key)) continue;
@@ -24,163 +24,219 @@ function generateRegionTiles(scene: Phaser.Scene): void {
       const ctx = tex.getContext();
       ctx.imageSmoothingEnabled = false;
 
-      // Base tone
-      ctx.fillStyle = v % 2 === 0 ? reg.floorPrimary : reg.floorSecondary;
+      // Seamless base earth/deck tone across ALL variants (eliminates tile grid squares)
+      ctx.fillStyle = reg.floorPrimary;
       ctx.fillRect(0, 0, size, size);
 
-      // Subtle bevel grid seams (16-bit tile lip)
-      ctx.fillStyle = 'rgba(0,0,0,0.09)';
-      ctx.fillRect(0, size - px, size, px);
-      ctx.fillRect(size - px, 0, px, size);
-      ctx.fillStyle = 'rgba(255,255,255,0.025)';
-      ctx.fillRect(0, 0, size - px, px);
-      ctx.fillRect(0, 0, px, size - px);
+      // Soft organic secondary soil patch inside tile bounds (never touching tile borders)
+      if (v === 1 || v === 3) {
+        ctx.fillStyle = reg.floorSecondary;
+        ctx.fillRect(8, 10, 26, 22);
+        ctx.fillRect(12, 6, 18, 30);
+        ctx.fillRect(6, 14, 32, 14);
+      }
 
-      // Region-specific pixel texture details
+      // Organic 2px pixel dithering clusters so neighboring tiles blend naturally
+      const speckleA =
+        id === 'dustlands'
+          ? '#32281f'
+          : id === 'toxic_marsh'
+            ? '#1d3023'
+            : id === 'iron_ruins'
+              ? '#242b34'
+              : '#251d2c';
+      const speckleB =
+        id === 'dustlands'
+          ? '#1c1612'
+          : id === 'toxic_marsh'
+            ? '#111b15'
+            : id === 'iron_ruins'
+              ? '#15191f'
+              : '#130e17';
+
+      ctx.fillStyle = speckleA;
+      const seed = (v + 1) * 17 + id.length * 13;
+      for (let i = 0; i < 14; i++) {
+        const rx = ((seed * (i + 3) * 7) % 19) * px + px;
+        const ry = ((seed * (i + 5) * 11) % 19) * px + px;
+        ctx.fillRect(rx, ry, i % 3 === 0 ? 4 : 2, 2);
+      }
+      ctx.fillStyle = speckleB;
+      for (let i = 0; i < 10; i++) {
+        const rx = ((seed * (i + 7) * 13) % 20) * px;
+        const ry = ((seed * (i + 2) * 5) % 20) * px;
+        ctx.fillRect(rx, ry, 2, 2);
+      }
+
+      // Region-specific natural ground features
       if (id === 'dustlands') {
-        // Sun-baked cracked earth, pebbles, rusted rebar, scorch stains
-        ctx.fillStyle = '#18120e';
-        if (v === 1 || v === 3) {
-          // Cracks
+        if (v === 0) {
+          // Subtle wind-swept sand ripple
+          ctx.fillStyle = '#382c22';
+          ctx.fillRect(6, 12, 14, px);
+          ctx.fillRect(22, 28, 12, px);
+          ctx.fillStyle = '#4a392b';
+          ctx.fillRect(10, 10, 6, px);
+        } else if (v === 1) {
+          // Cracked dry baked earth
+          ctx.fillStyle = '#140f0b';
+          ctx.fillRect(8, 12, 10, px);
+          ctx.fillRect(16, 14, px, 8);
+          ctx.fillRect(18, 20, 8, px);
+          ctx.fillStyle = '#3c2f24';
           ctx.fillRect(8, 10, 8, px);
-          ctx.fillRect(14, 12, px, 8);
-          ctx.fillRect(16, 18, 6, px);
-        }
-        if (v === 2) {
-          // Scattered pebbles & desert sand ripples
-          ctx.fillStyle = '#4a3a2d';
-          ctx.fillRect(6, 8, 4, px);
-          ctx.fillRect(26, 16, 6, px);
-          ctx.fillRect(14, 30, 4, 4);
-          ctx.fillStyle = '#6b5342';
-          ctx.fillRect(14, 30, 2, 2);
+        } else if (v === 2) {
+          // Pebbles & bleached gravel cluster
+          ctx.fillStyle = '#5c4938';
+          ctx.fillRect(10, 10, 4, 4);
+          ctx.fillRect(28, 24, 6, 4);
+          ctx.fillStyle = '#78604b';
+          ctx.fillRect(10, 10, 2, 2);
+          ctx.fillRect(28, 24, 2, 2);
+          ctx.fillStyle = '#18120e';
+          ctx.fillRect(10, 14, 4, 2);
+          ctx.fillRect(28, 28, 6, 2);
+        } else if (v === 3) {
+          // Weathered irregular concrete rubble shard
+          ctx.fillStyle = '#342b24';
+          ctx.fillRect(10, 10, 20, 18);
+          ctx.fillRect(14, 8, 14, 22);
+          ctx.fillStyle = '#46392f';
+          ctx.fillRect(12, 10, 14, 2);
+          ctx.fillStyle = '#18130f';
+          ctx.fillRect(16, 16, 8, 2);
+          ctx.fillRect(22, 18, 2, 6);
         } else if (v === 4) {
-          // Buried rusted metal plate
-          ctx.fillStyle = '#3c2e24';
-          ctx.fillRect(8, 8, 26, 24);
-          ctx.fillStyle = '#1f1712';
-          ctx.fillRect(10, 10, 22, 20);
-          ctx.fillStyle = '#7c4a2d';
-          ctx.fillRect(12, 12, 18, 16);
+          // Partially buried rusted scrap plate
+          ctx.fillStyle = '#17120e';
+          ctx.fillRect(10, 12, 22, 18);
+          ctx.fillStyle = '#4c3020';
+          ctx.fillRect(12, 14, 18, 14);
+          ctx.fillStyle = '#6b4128';
+          ctx.fillRect(14, 16, 14, 3);
           ctx.fillStyle = '#090b0c';
-          ctx.fillRect(14, 14, px, px);
-          ctx.fillRect(26, 14, px, px);
-          ctx.fillRect(14, 24, px, px);
-          ctx.fillRect(26, 24, px, px);
-        } else if (v === 5) {
-          // Tire/tread track + ash pit
-          ctx.fillStyle = 'rgba(0,0,0,0.28)';
-          ctx.fillRect(6, 4, 6, 36);
-          ctx.fillRect(28, 4, 6, 36);
-          ctx.fillStyle = reg.floorPrimary;
-          for (let ty = 6; ty < 38; ty += 6) {
-            ctx.fillRect(6, ty, 6, 2);
-            ctx.fillRect(28, ty, 6, 2);
-          }
+          ctx.fillRect(14, 16, px, px);
+          ctx.fillRect(26, 16, px, px);
         } else {
-          // Variant 0/3 grit
-          ctx.fillStyle = '#3b2e23';
-          ctx.fillRect(10 + v * 4, 12, 4, 2);
-          ctx.fillRect(26, 28 - v * 2, 4, 2);
+          // Scattered scrub & ash drift
+          ctx.fillStyle = '#1b1510';
+          ctx.fillRect(10, 12, 22, 18);
+          ctx.fillStyle = '#3d3025';
+          ctx.fillRect(14, 16, 12, 4);
+          ctx.fillStyle = '#625236';
+          ctx.fillRect(18, 22, 6, 4);
         }
       } else if (id === 'toxic_marsh') {
-        // Mossy slate, mud cracks, shallow slime sheen, bioluminescent spores
-        if (v === 1 || v === 3) {
+        if (v === 0) {
+          // Damp moss tuft
+          ctx.fillStyle = '#243c2b';
+          ctx.fillRect(10, 14, 10, 4);
+          ctx.fillRect(24, 28, 8, 4);
+          ctx.fillStyle = '#385c42';
+          ctx.fillRect(12, 14, 6, 2);
+        } else if (v === 1) {
+          // Mud fissure & moss edge
+          ctx.fillStyle = '#0c140f';
+          ctx.fillRect(8, 16, 14, px);
+          ctx.fillRect(20, 18, px, 10);
+          ctx.fillStyle = '#34573e';
+          ctx.fillRect(6, 28, 10, 4);
+        } else if (v === 2) {
+          // Organic shallow slime puddle (rounded pixel silhouette)
+          ctx.fillStyle = '#14331b';
+          ctx.fillRect(10, 10, 24, 22);
+          ctx.fillRect(8, 14, 28, 14);
+          ctx.fillStyle = '#2f6e33';
+          ctx.fillRect(12, 14, 18, 14);
+          ctx.fillStyle = '#65a30d';
+          ctx.fillRect(16, 16, 10, 6);
+          ctx.fillStyle = '#bef264';
+          ctx.fillRect(18, 18, 4, 2);
+        } else if (v === 3) {
+          // Overgrown stone slab
+          ctx.fillStyle = '#25382c';
+          ctx.fillRect(8, 8, 26, 24);
+          ctx.fillStyle = '#3d6346';
+          ctx.fillRect(10, 10, 12, 6);
           ctx.fillStyle = '#0e1712';
-          ctx.fillRect(8, 14, 12, px);
-          ctx.fillRect(18, 16, px, 10);
-          ctx.fillStyle = '#3a5943';
-          ctx.fillRect(6, 28, 8, 4);
-        }
-        if (v === 2) {
-          // Shallow slime puddle
-          ctx.fillStyle = '#254a2b';
-          ctx.fillRect(8, 10, 24, 20);
-          ctx.fillStyle = '#3b7d3b';
-          ctx.fillRect(12, 14, 16, 12);
-          ctx.fillStyle = '#84cc16';
-          ctx.fillRect(16, 16, 4, 2);
-          ctx.fillRect(22, 22, 2, 2);
+          ctx.fillRect(18, 18, 10, 2);
         } else if (v === 4) {
           // Bioluminescent spore cluster
-          ctx.fillStyle = '#14331d';
-          ctx.fillRect(10, 10, 22, 22);
-          ctx.fillStyle = '#76ff3a';
+          ctx.fillStyle = '#132b1a';
+          ctx.fillRect(12, 12, 20, 18);
+          ctx.fillStyle = '#4ade80';
           ctx.fillRect(14, 14, 4, 4);
-          ctx.fillRect(24, 20, 4, 4);
-          ctx.fillRect(18, 26, 2, 2);
-        } else if (v === 5) {
-          // Sunken rusted drainage grate
+          ctx.fillRect(24, 22, 4, 4);
+          ctx.fillStyle = '#bef264';
+          ctx.fillRect(16, 14, 2, 2);
+          ctx.fillRect(24, 22, 2, 2);
+        } else {
+          // Sunken drainage grate
           ctx.fillStyle = '#090b0c';
           ctx.fillRect(8, 8, 28, 28);
-          ctx.fillStyle = '#2d3f33';
+          ctx.fillStyle = '#2d4034';
           for (let gx = 10; gx < 34; gx += 6) {
             ctx.fillRect(gx, 10, 4, 24);
           }
           ctx.fillStyle = '#22c55e';
           ctx.fillRect(14, 18, 14, 4);
-        } else {
-          ctx.fillStyle = '#2a4232';
-          ctx.fillRect(12, 10, 6, 4);
-          ctx.fillRect(26, 26, 4, 4);
         }
       } else if (id === 'iron_ruins') {
-        // Bolted steel deckplate, diamond grating, caution stripes, conduit channels
-        if (v === 0 || v === 1) {
-          // Riveted steel corners
-          ctx.fillStyle = '#11161d';
-          ctx.fillRect(4, 4, px, px);
-          ctx.fillRect(size - 8, 4, px, px);
-          ctx.fillRect(4, size - 8, px, px);
-          ctx.fillRect(size - 8, size - 8, px, px);
-          ctx.fillStyle = '#323c4a';
-          ctx.fillRect(10, 20, 24, px);
+        if (v === 0) {
+          // Brushed steel plate with subtle internal weld seam
+          ctx.fillStyle = '#252c36';
+          ctx.fillRect(8, 20, 26, px);
+          ctx.fillStyle = '#12161c';
+          ctx.fillRect(6, 6, px, px);
+          ctx.fillRect(34, 34, px, px);
+        } else if (v === 1) {
+          // Riveted deckplate panel
+          ctx.fillStyle = '#12161c';
+          ctx.fillRect(6, 6, px, px);
+          ctx.fillRect(36, 6, px, px);
+          ctx.fillRect(6, 36, px, px);
+          ctx.fillRect(36, 36, px, px);
+          ctx.fillStyle = '#2e3744';
+          ctx.fillRect(10, 10, 24, 2);
+          ctx.fillRect(10, 32, 24, 2);
         } else if (v === 2) {
           // Steel floor grating
           ctx.fillStyle = '#0f1318';
           ctx.fillRect(6, 6, 32, 32);
           ctx.fillStyle = '#334155';
-          for (let gy = 8; gy < 36; gy += 6) {
-            ctx.fillRect(8, gy, 28, 2);
-          }
-          for (let gx = 8; gx < 36; gx += 8) {
-            ctx.fillRect(gx, 8, 2, 28);
-          }
+          for (let gy = 8; gy < 36; gy += 6) ctx.fillRect(8, gy, 28, 2);
+          for (let gx = 8; gx < 36; gx += 8) ctx.fillRect(gx, 8, 2, 28);
         } else if (v === 3) {
-          // Hazard stripe deck edge
+          // Hazard caution curb
           ctx.fillStyle = '#b45309';
-          for (let sx = 4; sx < 38; sx += 8) {
-            ctx.fillRect(sx, 4, 4, 4);
-          }
-          ctx.fillStyle = '#2a3340';
-          ctx.fillRect(10, 14, 24, 20);
+          for (let sx = 6; sx < 38; sx += 8) ctx.fillRect(sx, 6, 4, 4);
+          ctx.fillStyle = '#2c3543';
+          ctx.fillRect(8, 16, 28, 20);
         } else if (v === 4) {
-          // Exposed cyan power conduit
+          // Recessed cyan power conduit
           ctx.fillStyle = '#0f172a';
           ctx.fillRect(16, 0, 12, size);
           ctx.fillStyle = '#1e293b';
           ctx.fillRect(18, 0, 8, size);
           ctx.fillStyle = '#38bdf8';
-          ctx.fillRect(21, 4, 2, size - 8);
+          ctx.fillRect(21, 2, 2, size - 4);
         } else {
           // Oil-stained weld scar
-          ctx.fillStyle = '#111317';
-          ctx.fillRect(12, 12, 18, 16);
+          ctx.fillStyle = '#101318';
+          ctx.fillRect(12, 12, 20, 18);
           ctx.fillStyle = '#475569';
-          ctx.fillRect(14, 18, 12, 2);
+          ctx.fillRect(14, 18, 14, 2);
         }
       } else {
-        // reactor_core: containment hex/grid plates, glowing plasma fissures, chevron warnings
+        // reactor_core
         if (v === 0 || v === 1) {
-          ctx.fillStyle = '#2c2233';
-          ctx.fillRect(4, 4, size - 8, px);
-          ctx.fillRect(4, 4, px, size - 8);
-          ctx.fillStyle = '#120e16';
-          ctx.fillRect(12, 12, 20, 20);
-          ctx.fillStyle = '#3b2c44';
+          ctx.fillStyle = '#2a2033';
+          ctx.fillRect(10, 10, 24, 24);
+          ctx.fillStyle = '#120e17';
           ctx.fillRect(14, 14, 16, 16);
+          ctx.fillStyle = '#3a2b46';
+          ctx.fillRect(16, 16, 12, 12);
         } else if (v === 2) {
-          // Glowing red plasma trench
           ctx.fillStyle = '#120c14';
           ctx.fillRect(0, 16, size, 12);
           ctx.fillStyle = '#7f1d1d';
@@ -188,17 +244,13 @@ function generateRegionTiles(scene: Phaser.Scene): void {
           ctx.fillStyle = '#ef4444';
           ctx.fillRect(2, 21, size - 4, 2);
         } else if (v === 3) {
-          // Caution chevron plate
           ctx.fillStyle = '#7f1d1d';
           ctx.fillRect(6, 6, 32, 6);
           ctx.fillStyle = '#f59e0b';
-          for (let sx = 8; sx < 36; sx += 8) {
-            ctx.fillRect(sx, 6, 4, 6);
-          }
+          for (let sx = 8; sx < 36; sx += 8) ctx.fillRect(sx, 6, 4, 6);
           ctx.fillStyle = '#2c2233';
           ctx.fillRect(8, 18, 28, 18);
         } else if (v === 4) {
-          // Cyan containment coil grid
           ctx.fillStyle = '#0f172a';
           ctx.fillRect(8, 8, 28, 28);
           ctx.fillStyle = '#38bdf8';
@@ -207,7 +259,6 @@ function generateRegionTiles(scene: Phaser.Scene): void {
           ctx.fillRect(12, 28, 4, 4);
           ctx.fillRect(28, 28, 4, 4);
         } else {
-          // Blast-scarred obsidian
           ctx.fillStyle = '#0d0910';
           ctx.fillRect(10, 10, 22, 22);
           ctx.fillStyle = '#5e456e';
@@ -219,7 +270,7 @@ function generateRegionTiles(scene: Phaser.Scene): void {
       tex.refresh();
     }
 
-    // 3 Wall tile variants per region (top-down 3/4 depth block)
+    // 3 detailed 16-bit 3/4 ruined wall/masonry blocks per region
     for (let wv = 0; wv < 3; wv++) {
       const wallKey = `tile_wall_${id}_${wv}`;
       if (!scene.textures.exists(wallKey)) {
@@ -228,49 +279,54 @@ function generateRegionTiles(scene: Phaser.Scene): void {
           const ctx = tex.getContext();
           ctx.imageSmoothingEnabled = false;
 
-          // Outer dark border
+          // Deep 1px outline
           ctx.fillStyle = '#090b0c';
           ctx.fillRect(0, 0, size, size);
           // Top cap face
           ctx.fillStyle = reg.wallColor;
-          ctx.fillRect(2, 2, size - 4, size - 12);
-          // Top bevel highlight
+          ctx.fillRect(2, 2, size - 4, size - 14);
+          // Top highlight rim + stone brick highlights
           ctx.fillStyle = reg.wallHighlight;
           ctx.fillRect(2, 2, size - 4, 6);
-          ctx.fillRect(2, 2, 4, size - 14);
+          ctx.fillRect(2, 2, 4, size - 16);
+          ctx.fillRect(8, 12, 12, 4);
+          ctx.fillRect(24, 16, 12, 4);
+          // Mortar & crack lines
+          ctx.fillStyle = 'rgba(9,11,12,0.55)';
+          ctx.fillRect(2, 14, size - 4, 2);
+          ctx.fillRect(20, 4, 2, 12);
+          ctx.fillRect(12, 16, 2, 14);
+          ctx.fillRect(30, 16, 2, 14);
+
           // 3D front vertical face
-          ctx.fillStyle = 'rgba(0,0,0,0.48)';
+          ctx.fillStyle = '#14171a';
           ctx.fillRect(2, size - 12, size - 4, 10);
+          ctx.fillStyle = reg.wallColor;
+          ctx.fillRect(4, size - 10, 16, 6);
+          ctx.fillRect(24, size - 10, 16, 6);
           ctx.fillStyle = '#090b0c';
           ctx.fillRect(2, size - 14, size - 4, 2);
 
-          // Variant details: rivets, vents, cracks, or caution trim
-          if (wv === 0) {
+          if (wv === 1) {
+            // Rebar / moss / armored grate detail
             ctx.fillStyle = '#090b0c';
-            ctx.fillRect(size / 2 - 1, 8, 2, size - 22);
+            ctx.fillRect(10, 10, 24, 12);
             ctx.fillStyle = reg.wallHighlight;
-            ctx.fillRect(8, 12, 2, 2);
-            ctx.fillRect(size - 10, 12, 2, 2);
-          } else if (wv === 1) {
-            // Armored vent / crack
-            ctx.fillStyle = '#090b0c';
-            ctx.fillRect(10, 12, 24, 12);
-            ctx.fillStyle = reg.wallHighlight;
-            ctx.fillRect(12, 14, 20, 2);
-            ctx.fillRect(12, 18, 20, 2);
-          } else {
-            // Glowing indicator or hazard stripe on front face
+            ctx.fillRect(12, 12, 20, 2);
+            ctx.fillRect(12, 16, 20, 2);
+          } else if (wv === 2) {
+            // Hazard emitter / caution stripe on front wall face
             ctx.fillStyle = reg.hazardColor;
             ctx.fillRect(8, size - 9, 6, 4);
             ctx.fillRect(size - 14, size - 9, 6, 4);
-            ctx.fillStyle = '#090b0c';
-            ctx.fillRect(14, 10, 4, 10);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(10, size - 9, 2, 2);
+            ctx.fillRect(size - 12, size - 9, 2, 2);
           }
           tex.refresh();
         }
       }
 
-      // Legacy alias for variant 0
       if (wv === 0 && !scene.textures.exists(`tile_wall_${id}`)) {
         const alias = scene.textures.createCanvas(`tile_wall_${id}`, size, size);
         const src = scene.textures.get(wallKey).getSourceImage() as HTMLCanvasElement;
@@ -348,7 +404,6 @@ function generateRegionTiles(scene: Phaser.Scene): void {
       3,
     );
 
-    // Keep single-frame fallback key
     drawPixelGrid(
       scene,
       `tile_hazard_${id}`,
@@ -367,104 +422,144 @@ function generateRegionTiles(scene: Phaser.Scene): void {
 }
 
 function generatePropsAndDecor(scene: Phaser.Scene): void {
-  // Reinforced crates (2 variants)
+  // Detailed 16-bit reinforced crates (2 variants)
   drawPixelGrid(
     scene,
     'prop_crate',
     [
-      'oooooooooooo',
-      'oMMMMMMMMMMo',
-      'oMddddddddMo',
-      'oMdwwddwwdMo',
-      'oMddddddddMo',
-      'oMdwwddwwdMo',
-      'oMddddddddMo',
-      'oMMMMMMMMMMo',
-      'oooooooooooo',
+      'oooooooooooooo',
+      'oHHHHHHHHHHHho',
+      'oHMMMMMMMMMMHo',
+      'oHMddddddddMHo',
+      'oHMdwwddwwdMHo',
+      'oHMddddddddMHo',
+      'oHMdwwddwwdMHo',
+      'oHMMMMMMMMMMHo',
+      'oDddddddddddDo',
+      'oDddwwddwwddDo',
+      'oooooooooooooo',
     ],
-    { o: '#090b0c', M: '#d97706', w: '#92400e', d: '#5c2808' },
+    { o: '#090b0c', H: '#f59e0b', h: '#fef08a', M: '#b45309', w: '#78350f', d: '#451a03', D: '#5c2808' },
     3,
   );
   drawPixelGrid(
     scene,
     'prop_crate_1',
     [
-      'oooooooooooo',
-      'oSSSSSSSSSSo',
-      'oSddddddddSo',
-      'oSdggddggdSo',
-      'oSddddddddSo',
-      'oSdmmddmmdSo',
-      'oSddddddddSo',
-      'oSSSSSSSSSSo',
-      'oooooooooooo',
+      'oooooooooooooo',
+      'oSSSSSSSSSSSmo',
+      'oSmmmmmmmmmmSo',
+      'oSmddddddddmSo',
+      'oSmdggddggdmSo',
+      'oSmddddddddmSo',
+      'oSmdmmddmmdmSo',
+      'oSmmmmmmmmmmSo',
+      'oDddddddddddDo',
+      'oDddggddggddDo',
+      'oooooooooooooo',
     ],
-    { o: '#090b0c', S: '#64748b', m: '#94a3b8', d: '#334155', g: '#76ff3a' },
+    { o: '#090b0c', S: '#94a3b8', m: '#64748b', d: '#334155', D: '#1e293b', g: '#76ff3a' },
     3,
   );
 
-  // Explosive hazard barrels (2 variants)
+  // Detailed hazard barrels (2 variants)
   drawPixelGrid(
     scene,
     'prop_barrel',
     [
-      '..oooooooo..',
-      '.ohhhhhhhho.',
-      '.orrrrrrrro.',
-      '.oyyyyyyyyo.',
-      '.orrrddrrro.',
-      '.oyyyyyyyyo.',
-      '.orrrddrrro.',
-      '.oddddddddo.',
-      '..oooooooo..',
+      '...oooooooo...',
+      '..ohhhhhhhho..',
+      '.ohrrrrrrrrho.',
+      '.orrrrrrrrrro.',
+      '.oyyyyyyyyyyo.',
+      '.orrrddddrrro.',
+      '.oyyyyyyyyyyo.',
+      '.orrrddddrrro.',
+      '.oddddddddddo.',
+      '..oooooooooo..',
     ],
-    { o: '#090b0c', h: '#f87171', r: '#dc2626', y: '#facc15', d: '#7f1d1d' },
+    { o: '#090b0c', h: '#fca5a5', r: '#dc2626', y: '#facc15', d: '#7f1d1d' },
     3,
   );
   drawPixelGrid(
     scene,
     'prop_barrel_1',
     [
-      '..oooooooo..',
-      '.ohhhhhhhho.',
-      '.oggggggggo.',
-      '.oyyyyyyyyo.',
-      '.ogggddgggo.',
-      '.oyyyyyyyyo.',
-      '.ogggddgggo.',
-      '.oddddddddo.',
-      '..oooooooo..',
+      '...oooooooo...',
+      '..ohhhhhhhho..',
+      '.ohggggggggho.',
+      '.oggggggggggo.',
+      '.oyyyyyyyyyyo.',
+      '.ogggddddgggo.',
+      '.oyyyyyyyyyyo.',
+      '.ogggddddgggo.',
+      '.oddddddddddo.',
+      '..oooooooooo..',
     ],
     { o: '#090b0c', h: '#bef264', g: '#22c55e', y: '#facc15', d: '#14532d' },
     3,
   );
 
-  // Non-blocking regional environmental props (3 per region)
-  // Dustlands: desert skull, rusted signpost, sandbag barricade remnant
+  // Patch's deployable Auto-Turret base & rotating gun head!
+  drawPixelGrid(
+    scene,
+    'prop_turret_base',
+    [
+      '....oooooo....',
+      '..ooMMMMMMoo..',
+      '.oMMddddddMMo.',
+      'oMMddddddddMMo',
+      'oMddddddddddMo',
+      '.ooSSSSSSSSoo.',
+      '...oooooooo...',
+    ],
+    { o: '#090b0c', M: '#64748b', d: '#334155', S: '#d97706' },
+    2,
+  );
+  drawPixelGrid(
+    scene,
+    'prop_turret_head',
+    [
+      '..oooooo......',
+      '.oYYYYYYooooo.',
+      'oYYddddYMMMMMo',
+      'oYYgYYgYMMMMMo',
+      '.oYYYYYYooooo.',
+      '..oooooo......',
+    ],
+    { o: '#090b0c', Y: '#f59e0b', d: '#92400e', g: '#38bdf8', M: '#cbd5e1' },
+    2,
+  );
+
+  // Non-blocking regional environmental props (richer 12x10+ pixel clusters)
+  // Dustlands: desert skull, rusted caution sign, sandbag cluster
   drawPixelGrid(
     scene,
     'decor_dustlands_0',
     [
-      '..oooooo..',
-      '.oWWWWWWo.',
-      'oWWooWWoo.',
-      'oWWWWWWWWo',
-      '.oWWooWWo.',
-      '..oooooo..',
+      '...oooooo...',
+      '.ooWWWWWWoo.',
+      'oWWddWWddWWo',
+      'oWWWWWWWWWWo',
+      '.oWWooWWoo..',
+      '..oWWWWWWo..',
+      '...oooooo...',
     ],
-    { o: '#090b0c', W: '#d6d3d1' },
+    { o: '#090b0c', W: '#e7e5e4', d: '#a8a29e' },
     2,
   );
   drawPixelGrid(
     scene,
     'decor_dustlands_1',
     [
-      '..oooooo..',
-      '.oYYYYYYo.',
-      '.oYddddYo.',
-      '..oooooo..',
-      '....oo....',
-      '....oo....',
+      '..oooooooo..',
+      '.oYYYYYYYYo.',
+      '.oYddYYddYo.',
+      '.oYYYYYYYYo.',
+      '..oooooooo..',
+      '.....oo.....',
+      '.....oo.....',
+      '....oooo....',
     ],
     { o: '#090b0c', Y: '#d97706', d: '#78350f' },
     2,
@@ -473,10 +568,11 @@ function generatePropsAndDecor(scene: Phaser.Scene): void {
     scene,
     'decor_dustlands_2',
     [
-      '.oooo.oooo.',
-      'oBBBBBBBBBo',
-      'oBdddddddBo',
-      '.ooooooooo.',
+      '..oooo.oooo..',
+      '.oBBBBBBBBBo.',
+      'oBBddBBBBddBo',
+      'oBBBBBBBBBBBo',
+      '.ooooooooooo.',
     ],
     { o: '#090b0c', B: '#a8a29e', d: '#57534e' },
     2,
@@ -487,12 +583,12 @@ function generatePropsAndDecor(scene: Phaser.Scene): void {
     scene,
     'decor_toxic_marsh_0',
     [
-      '...oooo...',
-      '..oGGGGoo.',
-      '.oGllllGGo',
-      '.oGGGGGGGo',
-      '..oGdddGo.',
-      '...ooooo..',
+      '....oooo....',
+      '..ooGGGGoo..',
+      '.oGGllllGGo.',
+      '.oGGGGGGGGo.',
+      '.oGGddddGGo.',
+      '..oooooooo..',
     ],
     { o: '#090b0c', G: '#16a34a', l: '#bef264', d: '#052e16' },
     2,
@@ -501,12 +597,12 @@ function generatePropsAndDecor(scene: Phaser.Scene): void {
     scene,
     'decor_toxic_marsh_1',
     [
-      '..oooooo..',
-      '.oLLLLLLo.',
-      'oLLllllLLo',
-      '.oooooooo.',
-      '...oGGo...',
-      '...oooo...',
+      '..oooooooo..',
+      '.oLLLLLLLLo.',
+      'oLLllLLllLLo',
+      '.oooooooooo.',
+      '....oGGo....',
+      '....oooo....',
     ],
     { o: '#090b0c', L: '#65a30d', l: '#ecfccb', G: '#3f6212' },
     2,
@@ -515,10 +611,10 @@ function generatePropsAndDecor(scene: Phaser.Scene): void {
     scene,
     'decor_toxic_marsh_2',
     [
-      '.oo....oo.',
-      'oWWooooWWo',
-      '.ooWWWWoo.',
-      '...oooo...',
+      '.oo......oo.',
+      'oWWooooooWWo',
+      '.ooWWWWWWoo.',
+      '...oooooo...',
     ],
     { o: '#090b0c', W: '#a3e635' },
     2,
@@ -529,11 +625,11 @@ function generatePropsAndDecor(scene: Phaser.Scene): void {
     scene,
     'decor_iron_ruins_0',
     [
-      '.oooooooo.',
-      'oSSSSSSSSo',
-      'oSccSSccSo',
-      'oSddddddSo',
-      '.oooooooo.',
+      '.oooooooooo.',
+      'oSSSSSSSSSSo',
+      'oSccSSccSSSo',
+      'oSddddddddSo',
+      '.oooooooooo.',
     ],
     { o: '#090b0c', S: '#475569', c: '#38bdf8', d: '#1e293b' },
     2,
@@ -542,10 +638,10 @@ function generatePropsAndDecor(scene: Phaser.Scene): void {
     scene,
     'decor_iron_ruins_1',
     [
-      'oooooooooooo',
-      'oMMMMMMMMMMo',
-      'oddddddddddo',
-      'oooooooooooo',
+      'oooooooooooooo',
+      'oMMMMMMMMMMMMo',
+      'oddddddddddddo',
+      'oooooooooooooo',
     ],
     { o: '#090b0c', M: '#64748b', d: '#334155' },
     2,
@@ -554,11 +650,11 @@ function generatePropsAndDecor(scene: Phaser.Scene): void {
     scene,
     'decor_iron_ruins_2',
     [
-      '..oooooo..',
-      '.oSSSSSSo.',
-      'oSSyyyySSo',
-      '.oSSSSSSo.',
-      '..oooooo..',
+      '..oooooooo..',
+      '.oSSSSSSSSo.',
+      'oSSyyyyyySSo',
+      '.oSSSSSSSSo.',
+      '..oooooooo..',
     ],
     { o: '#090b0c', S: '#334155', y: '#f59e0b' },
     2,
@@ -569,12 +665,12 @@ function generatePropsAndDecor(scene: Phaser.Scene): void {
     scene,
     'decor_reactor_core_0',
     [
-      '...oooo...',
-      '..oPPPPo..',
-      '.oPPccPPo.',
-      '.oPccccPo.',
-      '..oPPPPo..',
-      '...oooo...',
+      '....oooo....',
+      '..ooPPPPoo..',
+      '.oPPccccPPo.',
+      '.oPccccccPo.',
+      '..ooPPPPoo..',
+      '....oooo....',
     ],
     { o: '#090b0c', P: '#581c87', c: '#38bdf8' },
     2,
@@ -597,10 +693,10 @@ function generatePropsAndDecor(scene: Phaser.Scene): void {
     scene,
     'decor_reactor_core_2',
     [
-      '.oooooooo.',
-      'oPPrrrrPPo',
-      'oPddddddPo',
-      '.oooooooo.',
+      '.oooooooooo.',
+      'oPPrrrrrrPPo',
+      'oPddddddddPo',
+      '.oooooooooo.',
     ],
     { o: '#090b0c', P: '#3b2c44', r: '#ef4444', d: '#1e1b4b' },
     2,
@@ -608,7 +704,6 @@ function generatePropsAndDecor(scene: Phaser.Scene): void {
 }
 
 function generateGroundDecalsAndPortal(scene: Phaser.Scene): void {
-  // Crisp stepped pixel oval shadow
   drawPixelGrid(
     scene,
     'fx_shadow',
@@ -624,7 +719,6 @@ function generateGroundDecalsAndPortal(scene: Phaser.Scene): void {
     2,
   );
 
-  // Blast scorch crater decal
   drawPixelGrid(
     scene,
     'decal_scorch',
@@ -642,7 +736,6 @@ function generateGroundDecalsAndPortal(scene: Phaser.Scene): void {
     3,
   );
 
-  // Organic/ichor splatter decal (tinted per enemy color at runtime)
   drawPixelGrid(
     scene,
     'decal_ichor',
@@ -659,20 +752,14 @@ function generateGroundDecalsAndPortal(scene: Phaser.Scene): void {
     2,
   );
 
-  // Brass spent casing
   drawPixelGrid(
     scene,
     'fx_casing',
-    [
-      'oooo',
-      'oYYo',
-      'oooo',
-    ],
+    ['oooo', 'oYYo', 'oooo'],
     { o: '#090b0c', Y: '#fbbf24' },
     1,
   );
 
-  // 4-frame animated Exit Portal vortex
   const portalFrames: string[][] = [
     [
       '....oooooooo....',

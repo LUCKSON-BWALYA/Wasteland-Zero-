@@ -1,6 +1,12 @@
-import { useState } from 'react';
-import { CHARACTER_LIST } from '../game/data/characters';
+import { useMemo, useState } from 'react';
+import {
+  CHARACTER_LIST,
+  EVOLUTION_COSTS,
+  getDefaultVariantId,
+  getVariantsForCharacter,
+} from '../game/data/characters';
 import { WEAPON_LIST } from '../game/data/weapons';
+import { renderCharacterPortraitDataUrl } from '../game/rendering/CharacterSprites';
 import { PERMANENT_UPGRADES } from '../game/systems/SaveSystem';
 import type {
   CharacterId,
@@ -17,6 +23,9 @@ interface MetaModalProps {
   onClose: () => void;
   onSelectCharacter: (id: CharacterId) => void;
   onUnlockCharacter: (id: CharacterId) => void;
+  onSelectVariant: (charId: CharacterId, variantId: string) => void;
+  onUnlockVariant: (variantId: string) => void;
+  onEvolveCharacter: (id: CharacterId) => void;
   onUnlockWeapon: (id: WeaponId) => void;
   onBuyUpgrade: (id: PermanentUpgradeId) => void;
   onUpdateSettings: (partial: Partial<ControlSettings>) => void;
@@ -29,12 +38,26 @@ export function MetaModal({
   onClose,
   onSelectCharacter,
   onUnlockCharacter,
+  onSelectVariant,
+  onUnlockVariant,
+  onEvolveCharacter,
   onUnlockWeapon,
   onBuyUpgrade,
   onUpdateSettings,
   onResetSave,
 }: MetaModalProps) {
   const [confirmReset, setConfirmReset] = useState(false);
+  const [inspectChar, setInspectChar] = useState<CharacterId>(saveData.selectedCharacter);
+
+  const portraits = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const c of CHARACTER_LIST) {
+      for (const v of getVariantsForCharacter(c.id)) {
+        map[v.id] = renderCharacterPortraitDataUrl(c.id, v.id, 4);
+      }
+    }
+    return map;
+  }, []);
 
   const titles: Record<Exclude<MenuModal, 'none'>, string> = {
     characters: 'SURVIVOR ROSTER',
@@ -51,7 +74,7 @@ export function MetaModal({
       aria-label={titles[activeModal]}
       className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-3 sm:p-6 safe-area-pad"
     >
-      <div className="w-full max-w-4xl max-h-[90vh] bg-[#111517] border border-white/15 rounded-lg flex flex-col overflow-hidden">
+      <div className="w-full max-w-5xl max-h-[90vh] bg-[#111517] border border-white/15 rounded-lg flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-white/10 shrink-0">
           <div className="flex items-baseline gap-4">
@@ -73,87 +96,269 @@ export function MetaModal({
 
         {/* Scrollable Content */}
         <div className="p-5 overflow-y-auto wz-scroll flex-1">
-          {activeModal === 'characters' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {CHARACTER_LIST.map((c) => {
-                const unlocked = saveData.unlockedCharacters.includes(c.id);
-                const selected = saveData.selectedCharacter === c.id;
-                const canAfford = saveData.scrap >= c.unlockCost;
-                return (
-                  <div
-                    key={c.id}
-                    className={`bg-[#171d20] border rounded-md p-4 flex flex-col justify-between ${
-                      selected ? 'border-[#76ff3a]' : 'border-white/12'
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <span
-                            className="w-3.5 h-3.5 rounded-xs shrink-0"
-                            style={{ backgroundColor: c.primaryColor }}
-                          />
-                          <h3 className="font-display text-2xl font-bold text-[#f4f7f5]">
-                            {c.name}
-                          </h3>
+          {activeModal === 'characters' && (() => {
+            const focused =
+              CHARACTER_LIST.find((ch) => ch.id === inspectChar) ?? CHARACTER_LIST[0];
+            const focusedUnlocked = saveData.unlockedCharacters.includes(focused.id);
+            const focusedSelected = saveData.selectedCharacter === focused.id;
+            const focusedRank = saveData.survivorRanks[focused.id] ?? 0;
+            const focusedMaxed = focusedRank >= EVOLUTION_COSTS.length;
+            const evoCost = focusedMaxed ? 0 : EVOLUTION_COSTS[focusedRank];
+            const canEvolve = focusedUnlocked && !focusedMaxed && saveData.scrap >= evoCost;
+            const variants = getVariantsForCharacter(focused.id);
+            const activeVariantId =
+              saveData.selectedVariants[focused.id] ?? getDefaultVariantId(focused.id);
+
+            return (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                {/* Left: 10-Survivor Roster Grid */}
+                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3 content-start">
+                  {CHARACTER_LIST.map((c) => {
+                    const unlocked = saveData.unlockedCharacters.includes(c.id);
+                    const deployed = saveData.selectedCharacter === c.id;
+                    const viewing = focused.id === c.id;
+                    const rank = saveData.survivorRanks[c.id] ?? 0;
+                    const cVarId =
+                      saveData.selectedVariants[c.id] ?? getDefaultVariantId(c.id);
+                    const spriteSrc = portraits[cVarId];
+
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setInspectChar(c.id)}
+                        className={`text-left bg-[#171d20] hover:bg-[#1d2529] border rounded-md p-3 flex items-center gap-3 transition-colors cursor-pointer ${
+                          viewing
+                            ? 'border-[#76ff3a]'
+                            : deployed
+                              ? 'border-[#38bdf8]/70'
+                              : 'border-white/12'
+                        }`}
+                      >
+                        <div className="w-16 h-16 shrink-0 bg-[#111517] border border-white/10 rounded-md flex items-center justify-center overflow-hidden">
+                          {spriteSrc && (
+                            <img
+                              src={spriteSrc}
+                              alt={`${c.name} pixel sprite`}
+                              className="w-13 h-14 object-contain"
+                              style={{ imageRendering: 'pixelated' }}
+                            />
+                          )}
                         </div>
-                        <span className="text-xs font-medium text-[#9ca8a3]">
-                          {c.role}
-                        </span>
-                      </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <h3 className="font-display text-lg font-bold text-[#f4f7f5] truncate">
+                              {c.name}
+                            </h3>
+                            <span className="font-mono-num text-[11px] text-[#9ca8a3]">
+                              {unlocked
+                                ? deployed
+                                  ? 'ACTIVE'
+                                  : rank > 0
+                                    ? `EVO ${rank}`
+                                    : 'READY'
+                                : `${c.unlockCost} SCRAP`}
+                            </span>
+                          </div>
+                          <div className="text-xs text-[#9ca8a3] truncate">{c.role}</div>
+                          <div className="text-[11px] font-mono-num text-[#cbd5e1] mt-1">
+                            HP {c.maxHp + rank * 8} · SPD {c.moveSpeed + rank * 3}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
 
-                      <div className="flex items-center gap-4 text-xs font-mono-num text-[#cbd5e1] mt-2.5">
-                        <span>HP {c.maxHp}</span>
-                        <span>SPD {c.moveSpeed}</span>
-                        <span>DMG {Math.round(c.damageMultiplier * 100)}%</span>
+                {/* Right: Selected Survivor Dossier, Evolution & Variants */}
+                <div className="lg:col-span-5 bg-[#151b1e] border border-white/12 rounded-md p-3.5 flex flex-col justify-between gap-3">
+                  <div className="space-y-3">
+                    <div className="flex items-start gap-3">
+                      <div className="w-16 h-16 shrink-0 bg-[#ddd6c4] border border-white/20 rounded-md flex items-center justify-center overflow-hidden">
+                        {portraits[activeVariantId] && (
+                          <img
+                            src={portraits[activeVariantId]}
+                            alt={`${focused.name} active variant`}
+                            className="w-14 h-14 object-contain"
+                            style={{ imageRendering: 'pixelated' }}
+                          />
+                        )}
                       </div>
-
-                      <div className="mt-3 space-y-1.5 text-xs text-[#b7c2bd]">
-                        <p>
-                          <strong className="text-[#f4f7f5]">{c.passiveName}:</strong>{' '}
-                          {c.passiveDesc}
-                        </p>
-                        <p>
-                          <strong className="text-[#76ff3a]">{c.specialName}:</strong>{' '}
-                          {c.specialDesc} ({c.specialCooldown}s)
-                        </p>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] font-mono-num text-[#9ca8a3]">
+                          {focused.role} · EVO RANK {focusedRank}/3
+                        </div>
+                        <h3 className="font-display text-2xl font-bold text-[#f4f7f5] leading-tight">
+                          {focused.name}
+                        </h3>
+                        <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs font-mono-num text-[#cbd5e1] mt-0.5">
+                          <span>HP {focused.maxHp + focusedRank * 8}</span>
+                          <span>SPD {focused.moveSpeed + focusedRank * 3}</span>
+                          <span>
+                            DMG {Math.round(focused.damageMultiplier * (1 + focusedRank * 0.04) * 100)}%
+                          </span>
+                        </div>
                       </div>
                     </div>
 
-                    <div className="mt-4 pt-3 border-t border-white/10">
-                      {unlocked ? (
+                    <div className="space-y-1 text-xs text-[#b7c2bd] border-t border-white/10 pt-2.5">
+                      <p>
+                        <strong className="text-[#f4f7f5]">{focused.passiveName}:</strong>{' '}
+                        {focused.passiveDesc}
+                      </p>
+                      <p>
+                        <strong className="text-[#76ff3a]">{focused.specialName}:</strong>{' '}
+                        {focused.specialDesc} ({focused.specialCooldown}s)
+                      </p>
+                    </div>
+
+                    {/* Evolution Upgrade */}
+                    {focusedUnlocked && (
+                      <div className="bg-[#111517] border border-white/10 rounded-md px-3 py-2 flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-bold text-[#f4f7f5]">
+                            Survivor Evolution ({focusedRank}/3)
+                          </div>
+                          <div className="text-[11px] text-[#9ca8a3]">
+                            +8 HP · +4% DMG · +3 SPD per rank
+                          </div>
+                        </div>
                         <button
                           type="button"
-                          onClick={() => onSelectCharacter(c.id)}
-                          disabled={selected}
-                          className={`w-full py-2 px-3 rounded-md text-sm font-bold cursor-pointer ${
-                            selected
-                              ? 'bg-[#76ff3a]/20 text-[#76ff3a] border border-[#76ff3a]/50 cursor-default'
-                              : 'bg-[#76ff3a] hover:bg-[#8bff57] text-[#090b0c]'
+                          disabled={!canEvolve}
+                          onClick={() => onEvolveCharacter(focused.id)}
+                          className={`px-3 py-1.5 rounded-md text-xs font-bold shrink-0 ${
+                            focusedMaxed
+                              ? 'bg-[#1c2326] text-[#76ff3a] cursor-default'
+                              : canEvolve
+                                ? 'bg-[#38bdf8] hover:bg-[#7dd3fc] text-[#090b0c] cursor-pointer'
+                                : 'bg-[#1c2326] text-[#64748b] cursor-not-allowed'
                           }`}
                         >
-                          {selected ? 'Selected for Deployment' : 'Select Survivor'}
+                          {focusedMaxed ? 'Max Evolved' : `Evolve (${evoCost})`}
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={!canAfford}
-                          onClick={() => onUnlockCharacter(c.id)}
-                          className={`w-full py-2 px-3 rounded-md text-sm font-bold ${
-                            canAfford
-                              ? 'bg-[#f59e0b] hover:bg-[#fbbf24] text-[#090b0c] cursor-pointer'
-                              : 'bg-[#1c2326] text-[#64748b] cursor-not-allowed'
-                          }`}
-                        >
-                          Unlock ({c.unlockCost} Scrap)
-                        </button>
-                      )}
+                      </div>
+                    )}
+
+                    {/* Variants List */}
+                    <div className="space-y-2 border-t border-white/10 pt-2.5">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#9ca8a3]">
+                        Combat Variants
+                      </div>
+                      {variants.map((v) => {
+                        const vUnlocked =
+                          v.unlockType === 'default' ||
+                          saveData.unlockedVariants.includes(v.id);
+                        const vSelected = activeVariantId === v.id;
+                        const canBuyVar =
+                          !vUnlocked &&
+                          focusedUnlocked &&
+                          saveData.scrap >= (v.unlockCost ?? 120);
+
+                        return (
+                          <div
+                            key={v.id}
+                            className={`bg-[#111517] border rounded-md p-2 flex items-center gap-2.5 ${
+                              vSelected ? 'border-[#76ff3a]' : 'border-white/10'
+                            }`}
+                          >
+                            <div className="w-12 h-12 shrink-0 bg-[#e6dfd1] border border-white/15 rounded-md flex items-center justify-center overflow-hidden">
+                              {portraits[v.id] && (
+                                <img
+                                  src={portraits[v.id]}
+                                  alt={`${focused.name} ${v.name}`}
+                                  className="w-10 h-10 object-contain"
+                                  style={{ imageRendering: 'pixelated' }}
+                                />
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-baseline justify-between gap-2">
+                                <span className="font-display text-sm font-bold text-[#f4f7f5]">
+                                  {focused.name} — {v.name}
+                                </span>
+                                <span
+                                  className="text-[10px] font-mono-num font-semibold shrink-0"
+                                  style={{ color: v.accentColor }}
+                                >
+                                  {v.unlockLabel}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-[#b7c2bd] leading-snug mt-0.5">
+                                {v.summary}
+                              </p>
+                            </div>
+                            {focusedUnlocked && (
+                              <div className="shrink-0">
+                                {vUnlocked ? (
+                                  <button
+                                    type="button"
+                                    disabled={vSelected}
+                                    onClick={() => onSelectVariant(focused.id, v.id)}
+                                    className={`px-2.5 py-1 rounded text-[11px] font-bold ${
+                                      vSelected
+                                        ? 'bg-[#76ff3a]/20 text-[#76ff3a] cursor-default'
+                                        : 'bg-[#1f2930] hover:bg-[#2a3740] text-[#f4f7f5] cursor-pointer'
+                                    }`}
+                                  >
+                                    {vSelected ? 'Equipped' : 'Equip'}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={!canBuyVar}
+                                    onClick={() => onUnlockVariant(v.id)}
+                                    className={`px-2.5 py-1 rounded text-[11px] font-bold ${
+                                      canBuyVar
+                                        ? 'bg-[#f59e0b] hover:bg-[#fbbf24] text-[#090b0c] cursor-pointer'
+                                        : 'bg-[#1c2326] text-[#64748b] cursor-not-allowed'
+                                    }`}
+                                  >
+                                    {v.unlockCost ?? 120} Scrap
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
+
+                  {/* Deploy / Unlock Footer */}
+                  <div className="pt-2.5 border-t border-white/10">
+                    {focusedUnlocked ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectCharacter(focused.id)}
+                        disabled={focusedSelected}
+                        className={`w-full py-2.5 px-3 rounded-md text-sm font-bold ${
+                          focusedSelected
+                            ? 'bg-[#76ff3a]/20 text-[#76ff3a] border border-[#76ff3a]/50 cursor-default'
+                            : 'bg-[#76ff3a] hover:bg-[#8bff57] text-[#090b0c] cursor-pointer'
+                        }`}
+                      >
+                        {focusedSelected ? 'Selected for Deployment' : `Deploy ${focused.name}`}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={saveData.scrap < focused.unlockCost}
+                        onClick={() => onUnlockCharacter(focused.id)}
+                        className={`w-full py-2.5 px-3 rounded-md text-sm font-bold ${
+                          saveData.scrap >= focused.unlockCost
+                            ? 'bg-[#f59e0b] hover:bg-[#fbbf24] text-[#090b0c] cursor-pointer'
+                            : 'bg-[#1c2326] text-[#64748b] cursor-not-allowed'
+                        }`}
+                      >
+                        Unlock {focused.name} ({focused.unlockCost} Scrap)
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {activeModal === 'armory' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

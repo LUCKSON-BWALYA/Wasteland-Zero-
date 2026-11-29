@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CHARACTERS } from './game/data/characters';
+import { CHARACTERS, getDefaultVariantId, getVariantById } from './game/data/characters';
 import { GameController } from './game/GameController';
+import { renderCharacterPortraitDataUrl } from './game/rendering/CharacterSprites';
 import type {
   CharacterId,
   ControlSettings,
@@ -139,7 +140,11 @@ export default function App() {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-    ctrl.startNewRun(data.selectedMode, data.selectedCharacter);
+    ctrl.startNewRun(
+      data.selectedMode,
+      data.selectedCharacter,
+      ctrl.saveSys.getSelectedVariantId(data.selectedCharacter),
+    );
     const canvas = mountRef.current?.querySelector('canvas');
     canvas?.focus();
   }, [syncBodyDataset]);
@@ -261,6 +266,27 @@ export default function App() {
     refreshSave();
   };
 
+  const handleSelectVariant = (charId: CharacterId, variantId: string) => {
+    if (!controllerRef.current) return;
+    controllerRef.current.audio.playUiClick();
+    controllerRef.current.saveSys.selectVariant(charId, variantId);
+    refreshSave();
+  };
+
+  const handleUnlockVariant = (variantId: string) => {
+    if (!controllerRef.current) return;
+    controllerRef.current.audio.playUiClick();
+    controllerRef.current.saveSys.unlockVariantWithScrap(variantId);
+    refreshSave();
+  };
+
+  const handleEvolveCharacter = (id: CharacterId) => {
+    if (!controllerRef.current) return;
+    controllerRef.current.audio.playUiClick();
+    controllerRef.current.saveSys.evolveSurvivor(id);
+    refreshSave();
+  };
+
   const handleUnlockWeapon = (id: WeaponId) => {
     if (!controllerRef.current) return;
     controllerRef.current.audio.playUiClick();
@@ -300,6 +326,14 @@ export default function App() {
   };
 
   const activeChar = saveData ? CHARACTERS[saveData.selectedCharacter] : CHARACTERS.raven;
+  const activeVariantId = saveData
+    ? saveData.selectedVariants[activeChar.id] ?? getDefaultVariantId(activeChar.id)
+    : 'raven_standard';
+  const activeVariant = getVariantById(activeVariantId);
+  const activePortrait = useMemo(
+    () => renderCharacterPortraitDataUrl(activeChar.id, activeVariantId, 2),
+    [activeChar.id, activeVariantId],
+  );
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0b0d0e]">
@@ -313,18 +347,31 @@ export default function App() {
       {/* TITLE SCREEN OVERLAY */}
       {screen === 'title' && saveData && (
         <main className="fixed inset-0 z-30 flex flex-col justify-between p-4 sm:p-8 safe-area-pad bg-gradient-to-r from-[#090b0c]/92 via-[#090b0c]/72 to-transparent">
-          {/* Top-right compact scrap & high score readout */}
+          {/* Top-left compact survivor, scrap & high score readout */}
           <div className="flex items-center justify-between gap-4">
-            <div className="text-xs sm:text-sm text-[#9ca8a3] font-mono-num">
-              <span>SURVIVOR: {activeChar.name}</span>
-              <span className="mx-2" aria-hidden="true">·</span>
-              <span className="text-[#fbbf24]">{saveData.scrap} SCRAP</span>
-              {saveData.stats.highScore > 0 && (
-                <>
-                  <span className="mx-2" aria-hidden="true">·</span>
-                  <span>BEST {saveData.stats.highScore}</span>
-                </>
-              )}
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm text-[#9ca8a3] font-mono-num">
+              <img
+                src={activePortrait}
+                alt={activeChar.name}
+                className="w-7 h-8 object-contain"
+                style={{ imageRendering: 'pixelated' }}
+              />
+              <div>
+                <span>
+                  SURVIVOR: {activeChar.name}
+                  {activeVariant && activeVariant.name !== 'Standard'
+                    ? ` (${activeVariant.name})`
+                    : ''}
+                </span>
+                <span className="mx-2" aria-hidden="true">·</span>
+                <span className="text-[#fbbf24]">{saveData.scrap} SCRAP</span>
+                {saveData.stats.highScore > 0 && (
+                  <>
+                    <span className="mx-2" aria-hidden="true">·</span>
+                    <span>BEST {saveData.stats.highScore}</span>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
@@ -475,6 +522,9 @@ export default function App() {
           onClose={() => setSettingsOpenInPause(false)}
           onSelectCharacter={handleSelectCharacter}
           onUnlockCharacter={handleUnlockCharacter}
+          onSelectVariant={handleSelectVariant}
+          onUnlockVariant={handleUnlockVariant}
+          onEvolveCharacter={handleEvolveCharacter}
           onUnlockWeapon={handleUnlockWeapon}
           onBuyUpgrade={handleBuyUpgrade}
           onUpdateSettings={handleUpdateSettings}
@@ -490,6 +540,9 @@ export default function App() {
           onClose={() => setMenuModal('none')}
           onSelectCharacter={handleSelectCharacter}
           onUnlockCharacter={handleUnlockCharacter}
+          onSelectVariant={handleSelectVariant}
+          onUnlockVariant={handleUnlockVariant}
+          onEvolveCharacter={handleEvolveCharacter}
           onUnlockWeapon={handleUnlockWeapon}
           onBuyUpgrade={handleBuyUpgrade}
           onUpdateSettings={handleUpdateSettings}
