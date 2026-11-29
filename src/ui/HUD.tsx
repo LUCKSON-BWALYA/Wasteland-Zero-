@@ -337,6 +337,14 @@ export function HUD({
                 {formatTime(hud.elapsedSeconds)}
               </span>
             </div>
+            {hud.waveObjectiveText && (
+              <div
+                data-testid="hud-wave-objective"
+                className="font-mono-num text-[10px] text-[#cbd5e1] mt-1 pt-1 border-t border-white/10"
+              >
+                {hud.waveObjectiveText}
+              </div>
+            )}
           </div>
 
           {/* Utility Icon Buttons */}

@@ -49,6 +49,7 @@ export function MetaModal({
 }: MetaModalProps) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [inspectChar, setInspectChar] = useState<CharacterId>(saveData.selectedCharacter);
+  const [inspectUpgrade, setInspectUpgrade] = useState<PermanentUpgradeId>('hull_plating');
 
   const portraits = useMemo(() => {
     const map: Record<string, string> = {};
@@ -431,73 +432,234 @@ export function MetaModal({
             </div>
           )}
 
-          {activeModal === 'upgrades' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#151b1e] border border-white/10 rounded-md px-3.5 py-2.5 text-xs text-[#b7c2bd]">
-                <span>Permanent field enhancements apply to all 10 survivors across every run.</span>
-                <span className="font-mono-num text-[#fbbf24] font-semibold">
-                  Earned via kills, crates, wave clears & bosses
-                </span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {PERMANENT_UPGRADES.map((u) => {
-                  const rank = saveData.permanentUpgrades[u.id] ?? 0;
-                  const maxed = rank >= u.maxLevel;
-                  const cost = getPermanentUpgradeCost(u, rank);
-                  const canAfford = !maxed && saveData.scrap >= cost;
-                  return (
-                    <div
-                      key={u.id}
-                      className={`bg-[#171d20] border rounded-md p-4 flex flex-col justify-between gap-3 ${
-                        maxed ? 'border-[#76ff3a]/40' : 'border-white/12'
-                      }`}
-                    >
+          {activeModal === 'upgrades' && (() => {
+            const focusedUpgrade =
+              PERMANENT_UPGRADES.find((u) => u.id === inspectUpgrade) ?? PERMANENT_UPGRADES[0];
+            const focusedRank = saveData.permanentUpgrades[focusedUpgrade.id] ?? 0;
+            const focusedMaxed = focusedRank >= focusedUpgrade.maxLevel;
+            const focusedNextCost = getPermanentUpgradeCost(focusedUpgrade, focusedRank);
+            const focusedCanAfford = !focusedMaxed && saveData.scrap >= focusedNextCost;
+            const tiers: Array<{ tier: 1 | 2 | 3; label: string; subtitle: string }> = [
+              { tier: 1, label: 'Tier I — Foundation Systems', subtitle: '150–250 Scrap start' },
+              { tier: 2, label: 'Tier II — Firepower & Munitions', subtitle: '300–400 Scrap start' },
+              { tier: 3, label: 'Tier III — Apex Enhancements', subtitle: '500–700+ Scrap start' },
+            ];
+            const deployedChar =
+              CHARACTER_LIST.find((ch) => ch.id === saveData.selectedCharacter) ?? CHARACTER_LIST[0];
+            const deployedEvoRank = saveData.survivorRanks[deployedChar.id] ?? 0;
+            const deployedEvoMaxed = deployedEvoRank >= EVOLUTION_COSTS.length;
+            const deployedEvoCost = deployedEvoMaxed ? 0 : EVOLUTION_COSTS[deployedEvoRank];
+            const canEvolveDeployed = !deployedEvoMaxed && saveData.scrap >= deployedEvoCost;
+
+            return (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-[#151b1e] border border-white/10 rounded-md px-3 py-2 text-[11px] text-[#b7c2bd]">
+                  <span>Inspect any node to view its rank cost ladder before investing scrap.</span>
+                  <span className="font-mono-num text-[#fbbf24] font-semibold">
+                    Sources: Elites, Hidden Stashes, Secret Alcoves, Objectives & Bosses
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                  {/* Left: 3-Tier Upgrade Tree */}
+                  <div className="lg:col-span-7 space-y-3.5">
+                    {tiers.map(({ tier, label, subtitle }) => {
+                      const nodes = PERMANENT_UPGRADES.filter((u) => u.tier === tier);
+                      return (
+                        <div
+                          key={tier}
+                          className="bg-[#151b1e] border border-white/10 rounded-md p-3.5 space-y-2.5"
+                        >
+                          <div className="flex items-baseline justify-between gap-2">
+                            <h3 className="font-display text-base sm:text-lg font-bold text-[#f4f7f5]">
+                              {label}
+                            </h3>
+                            <span className="font-mono-num text-[11px] text-[#9ca8a3]">
+                              {subtitle}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {nodes.map((u) => {
+                              const rank = saveData.permanentUpgrades[u.id] ?? 0;
+                              const maxed = rank >= u.maxLevel;
+                              const cost = getPermanentUpgradeCost(u, rank);
+                              const viewing = focusedUpgrade.id === u.id;
+                              const affordable = !maxed && saveData.scrap >= cost;
+                              return (
+                                <button
+                                  key={u.id}
+                                  type="button"
+                                  onClick={() => setInspectUpgrade(u.id)}
+                                  className={`text-left bg-[#171d20] hover:bg-[#1e262b] border rounded-md p-3 transition-colors cursor-pointer ${
+                                    viewing
+                                      ? 'border-[#76ff3a]'
+                                      : maxed
+                                        ? 'border-[#76ff3a]/40'
+                                        : 'border-white/12'
+                                  }`}
+                                >
+                                  <div className="flex items-baseline justify-between gap-2">
+                                    <span className="font-display text-base font-bold text-[#f4f7f5] truncate">
+                                      {u.name}
+                                    </span>
+                                    <span className="font-mono-num text-[11px] font-semibold text-[#76ff3a] shrink-0">
+                                      {rank}/{u.maxLevel}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-[#9ca8a3] mt-0.5 truncate">
+                                    {u.statSummary}
+                                  </div>
+                                  <div className="flex items-center gap-1 mt-2">
+                                    {Array.from({ length: u.maxLevel }, (_, idx) => (
+                                      <span
+                                        key={idx}
+                                        className={`h-1.5 flex-1 rounded-xs ${
+                                          idx < rank
+                                            ? 'bg-[#76ff3a]'
+                                            : 'bg-[#090b0c] border border-white/10'
+                                        }`}
+                                      />
+                                    ))}
+                                  </div>
+                                  <div className="flex items-center justify-between gap-2 mt-2 text-[11px] font-mono-num">
+                                    <span className="text-[#9ca8a3] uppercase">{u.category}</span>
+                                    <span
+                                      className={
+                                        maxed
+                                          ? 'text-[#76ff3a] font-bold'
+                                          : affordable
+                                            ? 'text-[#fbbf24] font-bold'
+                                            : 'text-[#cbd5e1]'
+                                      }
+                                    >
+                                      {maxed ? 'MAXED' : `${cost} SCRAP`}
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {/* Rare Character Evolution Node */}
+                    <div className="bg-[#151b1e] border border-[#38bdf8]/35 rounded-md p-3.5 flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <div className="flex items-baseline justify-between gap-2">
-                          <h3 className="font-display text-lg sm:text-xl font-bold text-[#f4f7f5]">
-                            {u.name}
-                          </h3>
-                          <span className="font-mono-num text-xs font-semibold text-[#76ff3a] shrink-0">
-                            Rank {rank}/{u.maxLevel}
+                        <div className="text-[11px] font-mono-num text-[#38bdf8] uppercase">
+                          Rare Evolution · {deployedChar.name} ({deployedEvoRank}/3)
+                        </div>
+                        <div className="font-display text-base font-bold text-[#f4f7f5]">
+                          Survivor Core Evolution (1,000 / 1,750 / 2,750 Scrap)
+                        </div>
+                        <div className="text-xs text-[#9ca8a3]">
+                          +8 Max HP · +4% Weapon DMG · +3 Speed per rank (inspect any survivor in Roster)
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!canEvolveDeployed}
+                        onClick={() => onEvolveCharacter(deployedChar.id)}
+                        className={`px-3.5 py-2 rounded-md text-xs font-bold shrink-0 ${
+                          deployedEvoMaxed
+                            ? 'bg-[#1c2326] text-[#76ff3a] cursor-default'
+                            : canEvolveDeployed
+                              ? 'bg-[#38bdf8] hover:bg-[#7dd3fc] text-[#090b0c] cursor-pointer'
+                              : 'bg-[#1c2326] text-[#64748b] cursor-not-allowed'
+                        }`}
+                      >
+                        {deployedEvoMaxed
+                          ? 'Max Evolved'
+                          : `Evolve ${deployedChar.name} (${deployedEvoCost})`}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Right: Selected Upgrade Tree Inspector */}
+                  <div className="lg:col-span-5 lg:sticky lg:top-0 bg-[#151b1e] border border-white/12 rounded-md p-3.5 flex flex-col justify-between gap-3">
+                    <div className="space-y-2.5">
+                      <div>
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono-num">
+                          <span className="text-[#fbbf24] uppercase">
+                            Tier {focusedUpgrade.tier} · {focusedUpgrade.category}
+                          </span>
+                          <span className="text-[#76ff3a] font-semibold">
+                            Rank {focusedRank}/{focusedUpgrade.maxLevel}
                           </span>
                         </div>
-                        <p className="text-xs sm:text-sm text-[#9ca8a3] mt-1">{u.desc}</p>
-                        <div className="flex items-center gap-1.5 mt-2.5" aria-label={`Rank ${rank} of ${u.maxLevel}`}>
-                          {Array.from({ length: u.maxLevel }, (_, idx) => (
-                            <span
-                              key={idx}
-                              className={`h-1.5 flex-1 rounded-xs ${
-                                idx < rank ? 'bg-[#76ff3a]' : 'bg-[#0b0e10] border border-white/10'
-                              }`}
-                            />
-                          ))}
+                        <h3 className="font-display text-xl sm:text-2xl font-bold text-[#f4f7f5] mt-0.5 leading-tight">
+                          {focusedUpgrade.name}
+                        </h3>
+                        <p className="text-xs text-[#b7c2bd] mt-1 leading-snug">
+                          {focusedUpgrade.desc}
+                        </p>
+                      </div>
+
+                      <div className="bg-[#111517] border border-white/10 rounded-md px-3 py-2 space-y-0.5 text-xs">
+                        <div className="text-[#9ca8a3] uppercase font-mono-num text-[10px]">
+                          Per-Rank Benefit
+                        </div>
+                        <div className="font-mono-num font-semibold text-[#76ff3a]">
+                          {focusedUpgrade.statSummary}
                         </div>
                       </div>
-                      <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/10">
-                        <span className="font-mono-num text-[11px] text-[#cbd5e1]">
-                          {u.statSummary}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={!canAfford}
-                          onClick={() => onBuyUpgrade(u.id)}
-                          className={`py-1.5 px-3.5 rounded-md text-xs font-bold shrink-0 ${
-                            maxed
-                              ? 'bg-[#1c2326] text-[#76ff3a] cursor-default'
-                              : canAfford
-                                ? 'bg-[#f59e0b] hover:bg-[#fbbf24] text-[#090b0c] cursor-pointer'
-                                : 'bg-[#1c2326] text-[#64748b] cursor-not-allowed'
-                          }`}
-                        >
-                          {maxed ? 'Maxed' : `Upgrade (${cost} Scrap)`}
-                        </button>
+
+                      <div className="space-y-1">
+                        <div className="text-[10px] font-mono-num uppercase text-[#9ca8a3]">
+                          Escalating Rank Cost Ladder
+                        </div>
+                        <div className="space-y-1">
+                          {focusedUpgrade.costs.map((rankCost, idx) => {
+                            const purchased = idx < focusedRank;
+                            const isNext = idx === focusedRank;
+                            return (
+                              <div
+                                key={idx}
+                                className={`flex items-center justify-between px-2.5 py-1.5 rounded border text-xs font-mono-num ${
+                                  purchased
+                                    ? 'bg-[#76ff3a]/10 border-[#76ff3a]/40 text-[#bef264]'
+                                    : isNext
+                                      ? 'bg-[#1a2226] border-[#fbbf24]/60 text-[#f4f7f5]'
+                                      : 'bg-[#111517] border-white/8 text-[#64748b]'
+                                }`}
+                              >
+                                <span>
+                                  Rank {idx + 1}
+                                  {purchased ? ' · Active' : isNext ? ' · Next' : ''}
+                                </span>
+                                <span className="font-bold">
+                                  {purchased ? 'OWNED' : `${rankCost} SCRAP`}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
-                  );
-                })}
+
+                    <div className="pt-2.5 border-t border-white/10">
+                      <button
+                        type="button"
+                        disabled={!focusedCanAfford}
+                        onClick={() => onBuyUpgrade(focusedUpgrade.id)}
+                        className={`w-full py-2 px-4 rounded-md text-sm font-bold ${
+                          focusedMaxed
+                            ? 'bg-[#1c2326] text-[#76ff3a] cursor-default'
+                            : focusedCanAfford
+                              ? 'bg-[#f59e0b] hover:bg-[#fbbf24] text-[#090b0c] cursor-pointer'
+                              : 'bg-[#1c2326] text-[#64748b] cursor-not-allowed'
+                        }`}
+                      >
+                        {focusedMaxed
+                          ? 'Maximum Rank Reached'
+                          : `Upgrade ${focusedUpgrade.name} (${focusedNextCost} Scrap)`}
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {activeModal === 'statistics' && (
             <div className="space-y-5">

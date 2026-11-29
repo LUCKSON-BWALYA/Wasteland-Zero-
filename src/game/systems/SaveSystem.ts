@@ -21,94 +21,115 @@ const STORAGE_KEY = 'wasteland_zero_save_v1';
 
 export interface PermanentUpgradeDef {
   id: PermanentUpgradeId;
+  tier: 1 | 2 | 3;
+  category: string;
   name: string;
   desc: string;
   statSummary: string;
   maxLevel: number;
-  baseCost: number;
-  costStep: number;
+  costs: readonly number[];
 }
 
 export const PERMANENT_UPGRADES: PermanentUpgradeDef[] = [
   {
     id: 'hull_plating',
+    tier: 1,
+    category: 'Survivability',
     name: 'Reinforced Vest',
-    desc: '+14 maximum HP per rank across all survivors.',
-    statSummary: '+14 Max HP / rank',
-    maxLevel: 6,
-    baseCost: 25,
-    costStep: 20,
-  },
-  {
-    id: 'weapon_calibration',
-    name: 'Ballistic Rifling',
-    desc: '+7% weapon damage per rank.',
-    statSummary: '+7% Weapon DMG / rank',
-    maxLevel: 6,
-    baseCost: 30,
-    costStep: 25,
-  },
-  {
-    id: 'rapid_holster',
-    name: 'Quick-Load Rig',
-    desc: '+8% faster reload speed & +5% fire rate per rank.',
-    statSummary: '+8% Reload · +5% ROF / rank',
+    desc: '+16 maximum HP per rank across all survivors.',
+    statSummary: '+16 Max HP / rank',
     maxLevel: 5,
-    baseCost: 30,
-    costStep: 25,
-  },
-  {
-    id: 'field_boots',
-    name: 'Kinetic Treads',
-    desc: '+10 movement speed per rank.',
-    statSummary: '+10 Move Speed / rank',
-    maxLevel: 5,
-    baseCost: 25,
-    costStep: 20,
-  },
-  {
-    id: 'reactor_capacitor',
-    name: 'Flux Capacitor',
-    desc: '-6% dash and special ability cooldowns per rank.',
-    statSummary: '-6% Cooldowns / rank',
-    maxLevel: 5,
-    baseCost: 35,
-    costStep: 25,
-  },
-  {
-    id: 'nano_armor',
-    name: 'Reactive Carapace',
-    desc: '+4% damage resistance & +6 energy shield per rank.',
-    statSummary: '+4% Armor · +6 Shield / rank',
-    maxLevel: 5,
-    baseCost: 40,
-    costStep: 30,
+    costs: [150, 240, 360, 520, 720],
   },
   {
     id: 'salvage_magnet',
+    tier: 1,
+    category: 'Logistics',
     name: 'Salvage Magnet',
-    desc: '+24px pickup radius & +8% scrap yield per rank.',
-    statSummary: '+24px Magnet · +8% Scrap / rank',
+    desc: '+24px pickup radius & +6% scrap yield per rank.',
+    statSummary: '+24px Magnet · +6% Scrap / rank',
+    maxLevel: 4,
+    costs: [175, 275, 400, 560],
+  },
+  {
+    id: 'field_boots',
+    tier: 1,
+    category: 'Mobility',
+    name: 'Kinetic Treads',
+    desc: '+10 movement speed per rank for agile evasion.',
+    statSummary: '+10 Move Speed / rank',
     maxLevel: 5,
-    baseCost: 20,
-    costStep: 15,
+    costs: [200, 320, 480, 680, 920],
+  },
+  {
+    id: 'rapid_holster',
+    tier: 1,
+    category: 'Handling',
+    name: 'Quick-Load Rig',
+    desc: '+8% faster reload speed & +4% fire rate per rank.',
+    statSummary: '+8% Reload · +4% ROF / rank',
+    maxLevel: 5,
+    costs: [250, 400, 580, 800, 1080],
   },
   {
     id: 'reserve_ammo',
+    tier: 2,
+    category: 'Munitions',
     name: 'Tactical Bandolier',
     desc: '+18% max reserve ammo & +10% ammo drop yield per rank.',
     statSummary: '+18% Reserve · +10% Ammo / rank',
     maxLevel: 5,
-    baseCost: 25,
-    costStep: 20,
+    costs: [300, 460, 660, 900, 1200],
+  },
+  {
+    id: 'weapon_calibration',
+    tier: 2,
+    category: 'Firepower',
+    name: 'Ballistic Rifling',
+    desc: '+7% weapon damage per rank across every firearm.',
+    statSummary: '+7% Weapon DMG / rank',
+    maxLevel: 5,
+    costs: [350, 540, 780, 1080, 1450],
+  },
+  {
+    id: 'precision_optics',
+    tier: 2,
+    category: 'Precision',
+    name: 'Precision Optics',
+    desc: '+4% critical hit chance & +8% critical hit damage per rank.',
+    statSummary: '+4% Crit · +8% Crit DMG / rank',
+    maxLevel: 5,
+    costs: [400, 620, 890, 1220, 1600],
+  },
+  {
+    id: 'reactor_capacitor',
+    tier: 3,
+    category: 'Special Tech',
+    name: 'Flux Capacitor',
+    desc: '-7% dash & special cooldowns and +10% special ability power per rank.',
+    statSummary: '-7% CD · +10% Special Power / rank',
+    maxLevel: 5,
+    costs: [500, 760, 1080, 1480, 1950],
+  },
+  {
+    id: 'nano_armor',
+    tier: 3,
+    category: 'Apex Defense',
+    name: 'Reactive Carapace',
+    desc: '+5% damage resistance & +8 rechargeable energy shield per rank.',
+    statSummary: '+5% Armor · +8 Shield / rank',
+    maxLevel: 4,
+    costs: [700, 1050, 1500, 2100],
   },
 ];
 
 export function getPermanentUpgradeCost(
-  def: Pick<PermanentUpgradeDef, 'baseCost' | 'costStep'>,
+  def: Pick<PermanentUpgradeDef, 'costs'>,
   currentRank: number,
 ): number {
-  return def.baseCost + Math.max(0, currentRank) * def.costStep;
+  const idx = Math.max(0, Math.floor(currentRank));
+  if (idx >= def.costs.length) return 0;
+  return def.costs[idx];
 }
 
 export function createDefaultSaveData(): SaveData {
@@ -133,6 +154,7 @@ export function createDefaultSaveData(): SaveData {
       nano_armor: 0,
       salvage_magnet: 0,
       reserve_ammo: 0,
+      precision_optics: 0,
     },
     settings: {
       autoFire: false,
@@ -178,6 +200,10 @@ export class SaveSystem {
         ...defaults,
         ...parsed,
         version: 2,
+        scrap:
+          typeof parsed.scrap === 'number' && Number.isFinite(parsed.scrap)
+            ? Math.max(0, Math.round(parsed.scrap))
+            : defaults.scrap,
         permanentUpgrades: {
           ...defaults.permanentUpgrades,
           ...(parsed.permanentUpgrades ?? {}),
@@ -344,8 +370,11 @@ export class SaveSystem {
   recordRun(summary: Omit<RunSummary, 'highScore' | 'isNewBest'>): RunSummary {
     const prevBest = this.data.stats.highScore;
     const isNewBest = summary.score > prevBest;
+    const earned = Number.isFinite(summary.scrapEarned)
+      ? Math.max(0, Math.round(summary.scrapEarned))
+      : 0;
 
-    this.data.scrap += summary.scrapEarned;
+    this.data.scrap = Math.max(0, Math.round(this.data.scrap)) + earned;
     this.data.stats.runsPlayed += 1;
     if (summary.victory) this.data.stats.victories += 1;
     this.data.stats.totalKills += summary.kills;

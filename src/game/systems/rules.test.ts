@@ -1,15 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CHARACTER_LIST, CHARACTER_VARIANTS } from '../data/characters';
+import { CHARACTER_LIST, CHARACTER_VARIANTS, EVOLUTION_COSTS } from '../data/characters';
+import { BOSSES, ENEMIES } from '../data/enemies';
 import {
   advanceMutationCharge,
   calculateProjectileDamage,
   calculateWaveClearScrapBonus,
+  calculateWaveScrapBreakdown,
   computePlayerStats,
   generateArenaLayout,
   getRegionForWave,
   getWaveConfig,
   getXpThreshold,
+  rollBossScrapReward,
+  rollEnemyScrapDrop,
   rollMutationChoices,
   rollWeaponRarity,
 } from './rules';
@@ -45,9 +49,17 @@ test('generateArenaLayout guarantees open spawn clearing and bounded coordinates
       assert.ok(layout.wallVariants[y][x] >= 0 && layout.wallVariants[y][x] <= 2);
     }
   }
+  assert.ok(layout.hiddenStashes.length >= 2 && layout.hiddenStashes.length <= 3);
+  assert.ok(layout.secretRoom, 'Should carve a secret alcove behind a cracked wall');
+  if (layout.secretRoom) {
+    assert.equal(layout.tiles[layout.secretRoom.wallTile.ty][layout.secretRoom.wallTile.tx], 'wall');
+    assert.equal(layout.tiles[layout.secretRoom.chestPoint.ty][layout.secretRoom.chestPoint.tx], 'floor');
+  }
   const layoutB = generateArenaLayout('dustlands', 42);
   assert.deepEqual(layout.floorVariants, layoutB.floorVariants);
   assert.deepEqual(layout.decorProps, layoutB.decorProps);
+  assert.deepEqual(layout.hiddenStashes, layoutB.hiddenStashes);
+  assert.deepEqual(layout.secretRoom, layoutB.secretRoom);
 });
 
 test('computePlayerStats applies character passives, upgrades, and mutations', () => {
@@ -63,12 +75,13 @@ test('computePlayerStats applies character passives, upgrades, and mutations', (
       nano_armor: 0,
       salvage_magnet: 0,
       reserve_ammo: 0,
+      precision_optics: 0,
     },
     0.8,
   );
 
-  // Raven base 110 + 2*14 + 1*30 = 168
-  assert.equal(baseRaven.maxHp, 168);
+  // Raven base 110 + 2*16 + 1*30 = 172
+  assert.equal(baseRaven.maxHp, 172);
   assert.equal(baseRaven.critChance, 0.24);
   assert.ok(baseRaven.damageMultiplier > 1.5);
 
@@ -84,6 +97,7 @@ test('computePlayerStats applies character passives, upgrades, and mutations', (
       nano_armor: 0,
       salvage_magnet: 0,
       reserve_ammo: 0,
+      precision_optics: 0,
     },
     0.4,
   );
@@ -142,6 +156,7 @@ test('Phase B roster has 10 survivors, variants, and evolution scaling', () => {
     nano_armor: 0,
     salvage_magnet: 0,
     reserve_ammo: 0,
+    precision_optics: 0,
   };
 
   const nyx = computePlayerStats('nyx', {}, emptyUpgrades, 1.0);
@@ -182,11 +197,29 @@ test('Phase B roster has 10 survivors, variants, and evolution scaling', () => {
   assert.equal(siege.scrapMultiplier, 1.15);
 });
 
-test('Phase 2 rebalanced permanent upgrades and wave scrap bonuses apply cleanly', () => {
-  assert.equal(PERMANENT_UPGRADES.length, 8);
-  const magnetDef = PERMANENT_UPGRADES.find((u) => u.id === 'salvage_magnet')!;
-  assert.equal(getPermanentUpgradeCost(magnetDef, 0), 20);
-  assert.equal(getPermanentUpgradeCost(magnetDef, 2), 50);
+test('Scrap Economy rebalance: escalating upgrade tree costs, bounded ranks, and tiered scrap drops', () => {
+  assert.equal(PERMANENT_UPGRADES.length, 9);
+  assert.equal(EVOLUTION_COSTS[0], 1000);
+
+  const hullDef = PERMANENT_UPGRADES.find((u) => u.id === 'hull_plating')!;
+  const bootsDef = PERMANENT_UPGRADES.find((u) => u.id === 'field_boots')!;
+  const holsterDef = PERMANENT_UPGRADES.find((u) => u.id === 'rapid_holster')!;
+  const ammoDef = PERMANENT_UPGRADES.find((u) => u.id === 'reserve_ammo')!;
+  const calibDef = PERMANENT_UPGRADES.find((u) => u.id === 'weapon_calibration')!;
+  const opticsDef = PERMANENT_UPGRADES.find((u) => u.id === 'precision_optics')!;
+  const capDef = PERMANENT_UPGRADES.find((u) => u.id === 'reactor_capacitor')!;
+  const armorDef = PERMANENT_UPGRADES.find((u) => u.id === 'nano_armor')!;
+
+  assert.equal(getPermanentUpgradeCost(hullDef, 0), 150);
+  assert.equal(getPermanentUpgradeCost(bootsDef, 0), 200);
+  assert.equal(getPermanentUpgradeCost(holsterDef, 0), 250);
+  assert.equal(getPermanentUpgradeCost(ammoDef, 0), 300);
+  assert.equal(getPermanentUpgradeCost(calibDef, 0), 350);
+  assert.equal(getPermanentUpgradeCost(opticsDef, 0), 400);
+  assert.equal(getPermanentUpgradeCost(capDef, 0), 500);
+  assert.equal(getPermanentUpgradeCost(armorDef, 0), 700);
+  assert.ok(getPermanentUpgradeCost(hullDef, 1) > getPermanentUpgradeCost(hullDef, 0));
+  assert.equal(getPermanentUpgradeCost(hullDef, hullDef.maxLevel), 0);
 
   const upgradedStats = computePlayerStats(
     'raven',
@@ -200,23 +233,49 @@ test('Phase 2 rebalanced permanent upgrades and wave scrap bonuses apply cleanly
       nano_armor: 3,
       salvage_magnet: 2,
       reserve_ammo: 2,
+      precision_optics: 2,
     },
     1.0,
   );
-  assert.equal(upgradedStats.maxHp, 110 + 28);
+  assert.equal(upgradedStats.maxHp, 110 + 32);
   assert.equal(upgradedStats.moveSpeed, 215 + 20);
-  assert.ok(Math.abs(upgradedStats.fireRateMultiplier - 1.15) < 0.001);
+  assert.ok(Math.abs(upgradedStats.fireRateMultiplier - 1.12) < 0.001);
   assert.ok(Math.abs(upgradedStats.reloadMultiplier - 0.76) < 0.001);
-  assert.ok(Math.abs(upgradedStats.cooldownMultiplier - 0.82) < 0.001);
-  assert.equal(upgradedStats.maxShield, 18);
-  assert.ok(Math.abs(upgradedStats.damageMitigation - 0.12) < 0.001);
+  assert.ok(Math.abs(upgradedStats.cooldownMultiplier - 0.79) < 0.001);
+  assert.ok(Math.abs(upgradedStats.specialPowerMultiplier - 1.3) < 0.001);
+  assert.equal(upgradedStats.maxShield, 24);
+  assert.ok(Math.abs(upgradedStats.damageMitigation - 0.15) < 0.001);
   assert.equal(upgradedStats.magnetRadius, 72 + 48);
-  assert.ok(Math.abs(upgradedStats.scrapMultiplier - 1.16) < 0.001);
+  assert.ok(Math.abs(upgradedStats.scrapMultiplier - 1.12) < 0.001);
   assert.ok(Math.abs(upgradedStats.reserveBonusRatio - 1.36) < 0.001);
   assert.ok(Math.abs(upgradedStats.ammoYieldMultiplier - 1.2) < 0.001);
+  assert.ok(Math.abs(upgradedStats.critChance - 0.08) < 0.001);
+  assert.ok(Math.abs(upgradedStats.critMultiplier - 2.01) < 0.001);
 
-  assert.equal(calculateWaveClearScrapBonus(1, 1), 18);
-  assert.equal(calculateWaveClearScrapBonus(3, 1.5), 45);
+  // Ordinary enemies do not drop scrap 100% of the time and yield tiered ranges
+  const noDrop = rollEnemyScrapDrop(ENEMIES.crawler, { rng: () => 0.9 });
+  assert.equal(noDrop.amount, 0);
+  const seq = [0.1, 0.5, 0.5];
+  let idx = 0;
+  const basicDrop = rollEnemyScrapDrop(ENEMIES.crawler, { rng: () => seq[idx++] ?? 0.5 });
+  assert.ok(basicDrop.amount >= 1 && basicDrop.amount <= 3);
+
+  const miniDrop = rollEnemyScrapDrop(ENEMIES.brute, { isMiniBoss: true, rng: () => 0.5 });
+  assert.ok(miniDrop.amount >= 12 && miniDrop.amount <= 20);
+
+  const wardenDrop = rollBossScrapReward(BOSSES.the_warden, () => 0.5);
+  assert.ok(wardenDrop >= 25 && wardenDrop <= 40);
+  const reactorDrop = rollBossScrapReward(BOSSES.the_reactor, () => 0.5);
+  assert.ok(reactorDrop >= 40 && reactorDrop <= 60);
+
+  const baseClear = calculateWaveClearScrapBonus(1, 1);
+  const skilledClear = calculateWaveScrapBreakdown(1, 1, {
+    noDamage: true,
+    efficientClear: true,
+    challengeCompleted: true,
+  });
+  assert.equal(baseClear, 8);
+  assert.ok(skilledClear.total > baseClear + 15);
 });
 
 test('Phase 4 advanceMutationCharge banks single and multi-level charges cleanly', () => {

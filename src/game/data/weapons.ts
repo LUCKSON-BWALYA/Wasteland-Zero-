@@ -116,7 +116,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     knockback: 230,
     piercing: 3,
     color: '#93c5fd',
-    unlockCost: 65,
+    unlockCost: 140,
   },
   rocket_launcher: {
     id: 'rocket_launcher',
@@ -135,7 +135,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     knockback: 310,
     explosiveRadius: 96,
     color: '#f87171',
-    unlockCost: 95,
+    unlockCost: 210,
   },
   flamethrower: {
     id: 'flamethrower',
@@ -154,7 +154,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     knockback: 28,
     isFlame: true,
     color: '#fb923c',
-    unlockCost: 110,
+    unlockCost: 250,
   },
   plasma_rifle: {
     id: 'plasma_rifle',
@@ -174,7 +174,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     piercing: 1,
     isEnergy: true,
     color: '#4ade80',
-    unlockCost: 125,
+    unlockCost: 290,
   },
   laser_shotgun: {
     id: 'laser_shotgun',
@@ -195,7 +195,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     isEnergy: true,
     isLaser: true,
     color: '#f43f5e',
-    unlockCost: 145,
+    unlockCost: 340,
   },
   cryo_blaster: {
     id: 'cryo_blaster',
@@ -216,7 +216,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     isCryo: true,
     slowDuration: 2.6,
     color: '#38bdf8',
-    unlockCost: 150,
+    unlockCost: 380,
   },
   energy_cannon: {
     id: 'energy_cannon',
@@ -236,7 +236,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     piercing: 1,
     isEnergy: true,
     color: '#76ff3a',
-    unlockCost: 165,
+    unlockCost: 430,
   },
   tesla_cannon: {
     id: 'tesla_cannon',
@@ -257,7 +257,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     isTesla: true,
     chainCount: 3,
     color: '#60a5fa',
-    unlockCost: 190,
+    unlockCost: 500,
   },
   railgun: {
     id: 'railgun',
@@ -278,7 +278,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     isEnergy: true,
     isRail: true,
     color: '#22d3ee',
-    unlockCost: 225,
+    unlockCost: 580,
   },
   void_splitter: {
     id: 'void_splitter',
@@ -299,7 +299,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     isEnergy: true,
     isExperimental: true,
     color: '#c084fc',
-    unlockCost: 265,
+    unlockCost: 680,
   },
 };
 

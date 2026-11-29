@@ -116,7 +116,8 @@ export type PermanentUpgradeId =
   | 'reactor_capacitor'
   | 'nano_armor'
   | 'salvage_magnet'
-  | 'reserve_ammo';
+  | 'reserve_ammo'
+  | 'precision_optics';
 
 export interface CharacterDef {
   id: CharacterId;
@@ -196,6 +197,9 @@ export interface EnemyDef {
   windupTime: number;
   xpValue: number;
   scrapValue: number;
+  scrapMin: number;
+  scrapMax: number;
+  scrapDropChance: number;
   radius: number;
   color: string;
   projectileSpeed?: number;
@@ -214,6 +218,9 @@ export interface BossDef {
   radius: number;
   xpValue: number;
   scrapValue: number;
+  scrapMin: number;
+  scrapMax: number;
+  isSecretOrFinal?: boolean;
   scoreValue: number;
   accentColor: string;
 }
@@ -264,6 +271,7 @@ export interface PermanentUpgradesState {
   nano_armor: number;
   salvage_magnet: number;
   reserve_ammo: number;
+  precision_optics: number;
 }
 
 export interface SaveData {
@@ -340,6 +348,7 @@ export interface HUDStateSnapshot {
   mutations: Partial<Record<MutationId, number>>;
   boss: HUDBossSnapshot | null;
   bannerText: string | null;
+  waveObjectiveText?: string | null;
   lowHp: boolean;
   downed?: boolean;
   reviveProgress?: number;

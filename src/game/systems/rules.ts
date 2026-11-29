@@ -3,7 +3,9 @@ import { MUTATIONS, MUTATION_LIST } from '../data/mutations';
 import { REGION_ORDER, REGIONS } from '../data/regions';
 import { RARITY_MULTIPLIERS, WEAPONS } from '../data/weapons';
 import type {
+  BossDef,
   CharacterId,
+  EnemyDef,
   EnemyId,
   GameMode,
   MutationDef,
@@ -33,6 +35,11 @@ export interface ArenaDecorProp {
   y: number;
 }
 
+export interface SecretRoomLayout {
+  wallTile: ArenaPoint;
+  chestPoint: ArenaPoint;
+}
+
 export interface ArenaLayout {
   cols: number;
   rows: number;
@@ -47,6 +54,8 @@ export interface ArenaLayout {
   enemySpawns: ArenaPoint[];
   lootPoints: ArenaPoint[];
   hazardPoints: ArenaPoint[];
+  hiddenStashes: ArenaPoint[];
+  secretRoom?: SecretRoomLayout;
 }
 
 export function createSeededRng(seed: number): () => number {
@@ -162,11 +171,52 @@ export function generateArenaLayout(
     }
   }
 
+  // Carve a hidden 1-tile Secret Room alcove along the west or east perimeter wall
+  let secretRoom: SecretRoomLayout | undefined;
+  if (cols >= 18 && rows >= 12) {
+    const useLeft = rng() < 0.5;
+    const sy = 4 + Math.floor(rng() * Math.max(1, rows - 8));
+    const chestTx = useLeft ? 1 : cols - 2;
+    const wallTx = useLeft ? 2 : cols - 3;
+    const outerTx = useLeft ? 3 : cols - 4;
+    for (let dy = -1; dy <= 1; dy++) {
+      tiles[sy + dy][chestTx] = 'wall';
+      tiles[sy + dy][wallTx] = 'wall';
+    }
+    tiles[sy][chestTx] = 'floor';
+    tiles[sy][wallTx] = 'wall';
+    // Ensure main-arena entry tile right outside cracked wall connects back to center
+    let cx = outerTx;
+    let cy = sy;
+    while (cx !== centerTx || cy !== centerTy) {
+      tiles[cy][cx] = 'floor';
+      if (Math.hypot(cx - centerTx, cy - centerTy) <= 2.5) break;
+      if (Math.abs(cx - centerTx) >= Math.abs(cy - centerTy)) {
+        cx += cx < centerTx ? 1 : -1;
+      } else {
+        cy += cy < centerTy ? 1 : -1;
+      }
+      if (cx === wallTx || cx === chestTx) break;
+    }
+    tiles[sy][outerTx] = 'floor';
+    secretRoom = {
+      wallTile: toArenaPoint(wallTx, sy, tileSize),
+      chestPoint: toArenaPoint(chestTx, sy, tileSize),
+    };
+  }
+
+  const isSecretCell = (tx: number, ty: number) =>
+    Boolean(
+      secretRoom &&
+        ((secretRoom.chestPoint.tx === tx && secretRoom.chestPoint.ty === ty) ||
+          (secretRoom.wallTile.tx === tx && secretRoom.wallTile.ty === ty)),
+    );
+
   // Place destructible crates, explosive barrels, and environmental hazards on open floor
   const hazardPoints: ArenaPoint[] = [];
   for (let ty = 2; ty < rows - 2; ty++) {
     for (let tx = 2; tx < cols - 2; tx++) {
-      if (tiles[ty][tx] !== 'floor') continue;
+      if (tiles[ty][tx] !== 'floor' || isSecretCell(tx, ty)) continue;
       const distCenter = Math.hypot(tx - centerTx, ty - centerTy);
       if (distCenter < 3.6) continue;
       const roll = rng();
@@ -181,12 +231,21 @@ export function generateArenaLayout(
     }
   }
 
-  // Collect candidate floor tiles for enemy spawns and loot
+  // Pick a clear exit portal tile north of center (or fallback to open tile)
+  const portalTx = centerTx;
+  const portalTy = Math.max(2, centerTy - 5);
+  if (tiles[portalTy][portalTx] !== 'floor') {
+    tiles[portalTy][portalTx] = 'floor';
+  }
+
+  // Collect candidate floor tiles for enemy spawns, loot, and hidden salvage stashes
   const enemySpawns: ArenaPoint[] = [];
   const lootPoints: ArenaPoint[] = [];
+  const stashCandidates: ArenaPoint[] = [];
   for (let ty = 2; ty < rows - 2; ty++) {
     for (let tx = 2; tx < cols - 2; tx++) {
-      if (tiles[ty][tx] !== 'floor') continue;
+      if (tiles[ty][tx] !== 'floor' || isSecretCell(tx, ty)) continue;
+      if (tx === portalTx && ty === portalTy) continue;
       const distCenter = Math.hypot(tx - centerTx, ty - centerTy);
       if (distCenter >= 6.5) {
         enemySpawns.push(toArenaPoint(tx, ty, tileSize));
@@ -194,14 +253,26 @@ export function generateArenaLayout(
       if (distCenter >= 4.5 && distCenter <= 12 && rng() < 0.05) {
         lootPoints.push(toArenaPoint(tx, ty, tileSize));
       }
+      const touchesWall =
+        tiles[ty - 1]?.[tx] === 'wall' ||
+        tiles[ty + 1]?.[tx] === 'wall' ||
+        tiles[ty]?.[tx - 1] === 'wall' ||
+        tiles[ty]?.[tx + 1] === 'wall';
+      if (distCenter >= 5.5 && touchesWall) {
+        stashCandidates.push(toArenaPoint(tx, ty, tileSize));
+      }
     }
   }
 
-  // Pick a clear exit portal tile north of center (or fallback to open tile)
-  const portalTx = centerTx;
-  const portalTy = Math.max(2, centerTy - 5);
-  if (tiles[portalTy][portalTx] !== 'floor') {
-    tiles[portalTy][portalTx] = 'floor';
+  const hiddenStashes: ArenaPoint[] = [];
+  const desiredStashes = Math.min(3, Math.max(2, Math.floor(rng() * 2) + 2));
+  const pool = [...stashCandidates];
+  while (hiddenStashes.length < desiredStashes && pool.length > 0) {
+    const idx = Math.floor(rng() * pool.length);
+    const picked = pool.splice(idx, 1)[0];
+    if (hiddenStashes.every((s) => Math.hypot(s.tx - picked.tx, s.ty - picked.ty) >= 5)) {
+      hiddenStashes.push(picked);
+    }
   }
 
   // Deterministic floor & wall visual variants (6 floor variants, 3 wall variants)
@@ -230,8 +301,9 @@ export function generateArenaLayout(
   const decorProps: ArenaDecorProp[] = [];
   for (let ty = 2; ty < rows - 2; ty++) {
     for (let tx = 2; tx < cols - 2; tx++) {
-      if (tiles[ty][tx] !== 'floor') continue;
+      if (tiles[ty][tx] !== 'floor' || isSecretCell(tx, ty)) continue;
       if (tx === portalTx && ty === portalTy) continue;
+      if (hiddenStashes.some((s) => s.tx === tx && s.ty === ty)) continue;
       const distCenter = Math.hypot(tx - centerTx, ty - centerTy);
       if (distCenter < 3.6) continue;
       if (rng() < 0.032 && decorProps.length < 18) {
@@ -259,6 +331,8 @@ export function generateArenaLayout(
     enemySpawns,
     lootPoints: lootPoints.slice(0, 6),
     hazardPoints,
+    hiddenStashes,
+    secretRoom,
   };
 }
 
@@ -274,6 +348,7 @@ export interface ComputedPlayerStats {
   ammoYieldMultiplier: number;
   scrapMultiplier: number;
   cooldownMultiplier: number;
+  specialPowerMultiplier: number;
   projectileSpeedMultiplier: number;
   projectileRangeMultiplier: number;
   eliteBossDamageMultiplier: number;
@@ -323,11 +398,12 @@ export function computePlayerStats(
   const armorRank = upgrades.nano_armor ?? 0;
   const magnetRank = upgrades.salvage_magnet ?? 0;
   const ammoRank = upgrades.reserve_ammo ?? 0;
+  const opticsRank = upgrades.precision_optics ?? 0;
 
   const maxHp =
     char.maxHp +
     clampedRank * 8 +
-    hullRank * 14 +
+    hullRank * 16 +
     vitalityStacks * 30 +
     (perk === 'juggernaut' ? 20 : 0);
 
@@ -348,10 +424,10 @@ export function computePlayerStats(
     Math.pow(0.75, reloadStacks) * Math.max(0.55, 1 - holsterRank * 0.08),
   );
   const baseCrit = characterId === 'nyx' ? 0.16 : 0;
-  const critChance = Math.min(0.8, baseCrit + critStacks * 0.12);
-  const critMultiplier = characterId === 'zero' ? 2.2 : 1.85;
+  const critChance = Math.min(0.85, baseCrit + critStacks * 0.12 + opticsRank * 0.04);
+  const critMultiplier = (characterId === 'zero' ? 2.2 : 1.85) + opticsRank * 0.08;
   const fireRateMultiplier =
-    (1 + holsterRank * 0.05) *
+    (1 + holsterRank * 0.04) *
     (adrenalineActive ? 1 + 0.18 * adrenalineStacks : 1) *
     (perk === 'scavenger_gold' ? 1.1 : 1);
 
@@ -362,10 +438,11 @@ export function computePlayerStats(
   const scrapMultiplier =
     (characterId === 'patch' ? 1.35 : 1) *
     (perk === 'juggernaut' ? 1.15 : perk === 'scavenger_gold' ? 1.2 : 1) *
-    (1 + magnetRank * 0.08);
+    (1 + magnetRank * 0.06);
 
   const cooldownMultiplier =
-    (characterId === 'echo' ? 0.8 : 1) * Math.max(0.65, 1 - capacitorRank * 0.06);
+    (characterId === 'echo' ? 0.8 : 1) * Math.max(0.58, 1 - capacitorRank * 0.07);
+  const specialPowerMultiplier = 1 + capacitorRank * 0.1;
   const projectileSpeedMultiplier = characterId === 'zero' ? 1.2 : 1;
   const projectileRangeMultiplier = characterId === 'zero' ? 1.15 : 1;
   const eliteBossDamageMultiplier = characterId === 'morph' ? 1.25 : 1;
@@ -373,9 +450,9 @@ export function computePlayerStats(
   const nuclearSpecialBlast = perk === 'nuclear_ghost' || perk === 'void_walker';
 
   const regenPerSecond = regenStacks * 2.0;
-  const maxShield = shieldStacks * 28 + armorRank * 6;
+  const maxShield = shieldStacks * 28 + armorRank * 8;
   const baseMitigation = characterId === 'brute' ? 0.22 : characterId === 'unit09' ? 0.15 : 0;
-  const damageMitigation = Math.min(0.65, baseMitigation + armorRank * 0.04);
+  const damageMitigation = Math.min(0.68, baseMitigation + armorRank * 0.05);
   const explosiveBlastRatio = explosiveStacks > 0 ? 0.25 * explosiveStacks : 0;
   const magnetRadius = 72 + magnetRank * 24;
   const reserveBonusRatio = 1 + ammoRank * 0.18;
@@ -392,6 +469,7 @@ export function computePlayerStats(
     ammoYieldMultiplier,
     scrapMultiplier,
     cooldownMultiplier,
+    specialPowerMultiplier,
     projectileSpeedMultiplier,
     projectileRangeMultiplier,
     eliteBossDamageMultiplier,
@@ -538,9 +616,89 @@ export function advanceMutationCharge(
   return { xp, level, xpToNext, gainedCharges };
 }
 
+export interface EnemyScrapDropResult {
+  amount: number;
+  isRareBonus: boolean;
+}
+
+export function rollEnemyScrapDrop(
+  def: Pick<EnemyDef, 'scrapMin' | 'scrapMax' | 'scrapDropChance'>,
+  options?: { isMiniBoss?: boolean; rng?: () => number },
+): EnemyScrapDropResult {
+  const rng = options?.rng ?? Math.random;
+  if (options?.isMiniBoss) {
+    const base = 12 + Math.floor(rng() * 9); // 12–20 scrap for mini-boss
+    const isRareBonus = rng() < 0.08;
+    return {
+      amount: base + (isRareBonus ? 4 + Math.floor(rng() * 3) : 0),
+      isRareBonus,
+    };
+  }
+
+  if (rng() >= def.scrapDropChance) {
+    return { amount: 0, isRareBonus: false };
+  }
+
+  const min = Math.max(1, def.scrapMin);
+  const max = Math.max(min, def.scrapMax);
+  const base = min + Math.floor(rng() * (max - min + 1));
+  const isRareBonus = rng() < 0.045;
+  const bonus = isRareBonus ? 4 + Math.floor(rng() * 5) : 0;
+  return { amount: base + bonus, isRareBonus };
+}
+
+export function rollBossScrapReward(
+  def: Pick<BossDef, 'scrapMin' | 'scrapMax'>,
+  rng: () => number = Math.random,
+): number {
+  const min = Math.max(1, def.scrapMin);
+  const max = Math.max(min, def.scrapMax);
+  return min + Math.floor(rng() * (max - min + 1));
+}
+
+export interface WaveScrapBonuses {
+  noDamage?: boolean;
+  efficientClear?: boolean;
+  challengeCompleted?: boolean;
+}
+
+export interface WaveScrapBreakdown {
+  base: number;
+  noDamage: number;
+  efficient: number;
+  challenge: number;
+  total: number;
+}
+
+export function calculateWaveScrapBreakdown(
+  wave: number,
+  scrapMultiplier = 1,
+  bonuses: WaveScrapBonuses = {},
+): WaveScrapBreakdown {
+  const w = Math.max(1, wave);
+  const base = Math.max(5, Math.round((6 + Math.min(14, w * 1.5)) * scrapMultiplier));
+  const noDamage = bonuses.noDamage
+    ? Math.round((8 + Math.min(12, w * 1.5)) * scrapMultiplier)
+    : 0;
+  const efficient = bonuses.efficientClear
+    ? Math.round((6 + Math.min(8, w)) * scrapMultiplier)
+    : 0;
+  const challenge = bonuses.challengeCompleted
+    ? Math.round((9 + Math.min(12, w * 1.5)) * scrapMultiplier)
+    : 0;
+  return {
+    base,
+    noDamage,
+    efficient,
+    challenge,
+    total: base + noDamage + efficient + challenge,
+  };
+}
+
 export function calculateWaveClearScrapBonus(
   wave: number,
   scrapMultiplier = 1,
+  bonuses: WaveScrapBonuses = {},
 ): number {
-  return Math.max(10, Math.round((12 + Math.max(1, wave) * 6) * scrapMultiplier));
+  return calculateWaveScrapBreakdown(wave, scrapMultiplier, bonuses).total;
 }

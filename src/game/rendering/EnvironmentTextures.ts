@@ -701,6 +701,77 @@ function generatePropsAndDecor(scene: Phaser.Scene): void {
     { o: '#090b0c', P: '#3b2c44', r: '#ef4444', d: '#1e1b4b' },
     2,
   );
+
+  // Hidden Salvage Stash (armored brass-trimmed supply crate)
+  drawPixelGrid(
+    scene,
+    'prop_hidden_stash',
+    [
+      'oooooooooooooo',
+      'oGGGGGGGGGGGGo',
+      'oGMddddddddMGo',
+      'oGdGGccccGGdGo',
+      'oGddccccccddGo',
+      'oGMddddddddMGo',
+      'oGGGGGGGGGGGGo',
+      'oDddddddddddDo',
+      'oDddGGddGGddDo',
+      'oooooooooooooo',
+    ],
+    { o: '#090b0c', G: '#facc15', M: '#b45309', d: '#3f2c12', D: '#291c0b', c: '#38bdf8' },
+    3,
+  );
+
+  // Cracked Secret Wall (44x44 masonry block with fracture fissures & golden seam)
+  if (!scene.textures.exists('prop_secret_wall')) {
+    const tex = scene.textures.createCanvas('prop_secret_wall', 44, 44);
+    if (tex) {
+      const ctx = tex.getContext();
+      ctx.imageSmoothingEnabled = false;
+      ctx.fillStyle = '#090b0c';
+      ctx.fillRect(0, 0, 44, 44);
+      ctx.fillStyle = '#4a3d34';
+      ctx.fillRect(2, 2, 40, 30);
+      ctx.fillStyle = '#6e5b4e';
+      ctx.fillRect(2, 2, 40, 6);
+      ctx.fillRect(8, 12, 12, 4);
+      ctx.fillRect(24, 16, 12, 4);
+      ctx.fillStyle = '#181412';
+      ctx.fillRect(2, 32, 40, 10);
+      ctx.fillStyle = '#3d322a';
+      ctx.fillRect(4, 34, 16, 6);
+      ctx.fillRect(24, 34, 16, 6);
+      // Distinct diagonal structural crack + subtle amber glint inside fissure
+      ctx.fillStyle = '#090b0c';
+      ctx.fillRect(10, 6, 4, 6);
+      ctx.fillRect(14, 12, 4, 6);
+      ctx.fillRect(18, 18, 6, 6);
+      ctx.fillRect(24, 24, 4, 8);
+      ctx.fillRect(28, 32, 4, 6);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(18, 20, 2, 2);
+      ctx.fillRect(24, 26, 2, 2);
+      tex.refresh();
+    }
+  }
+
+  // Secret Room Vault Chest
+  drawPixelGrid(
+    scene,
+    'prop_vault_chest',
+    [
+      '..oooooooooo..',
+      '.oYYYYYYYYYYo.',
+      'oYMMMMMMMMMMYo',
+      'oYMMccccccMMYo',
+      'oYMccccccccMYo',
+      'oYddddddddddYo',
+      'oDddYYYYYYddDo',
+      '.oooooooooooo.',
+    ],
+    { o: '#090b0c', Y: '#fef08a', M: '#d97706', c: '#38bdf8', d: '#451a03', D: '#291002' },
+    3,
+  );
 }
 
 function generateGroundDecalsAndPortal(scene: Phaser.Scene): void {
