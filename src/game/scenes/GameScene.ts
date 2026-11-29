@@ -12,6 +12,13 @@ import {
 } from '../rendering/WeaponAttachment';
 import { AudioManager } from '../systems/AudioManager';
 import {
+  applyWallSlideAndSeparation,
+  computeEnemyAiStep,
+  selectBestTarget,
+  type AiTargetPoint,
+  type SeparationNeighbor,
+} from '../systems/enemyAi';
+import {
   advanceMutationCharge,
   ArenaLayout,
   calculateProjectileDamage,
@@ -24,6 +31,14 @@ import {
   rollWeaponRarity,
 } from '../systems/rules';
 import { SaveSystem } from '../systems/SaveSystem';
+import type { MultiplayerClient } from '../net/MultiplayerClient';
+import type {
+  NetPickupState,
+  PlayerAnimState,
+  RoomState,
+  ServerMessage,
+  WorldSnapshotPayload,
+} from '../../shared/multiplayerProtocol';
 import type {
   BossId,
   CharacterId,
@@ -109,23 +124,42 @@ interface EnemyObj {
   vy: number;
   hp: number;
   maxHp: number;
+  shieldHp: number;
+  maxShieldHp: number;
+  shieldCooldown: number;
   speed: number;
   damage: number;
   radius: number;
   attackCooldown: number;
   windupTimer: number;
+  windupDuration: number;
   isWindingUp: boolean;
   hasAttackToken: boolean;
   flashTimer: number;
+  attackAnimTimer: number;
+  hurtAnimTimer: number;
+  chargeBurstTimer: number;
+  chargeDirX: number;
+  chargeDirY: number;
+  chargeHitDone: boolean;
+  evadeCooldown: number;
+  evadeTimer: number;
+  evadeDirX: number;
+  evadeDirY: number;
+  rallyTimer: number;
+  rallyPulseCooldown: number;
   slowTimer: number;
   slowKind: 'toxic' | 'cryo';
   koTimer: number;
   strafeDir: number;
   chargeTargetX: number;
   chargeTargetY: number;
+  facingLeft: boolean;
+  lastAnimKey: string;
   sprite: Phaser.GameObjects.Sprite;
   shadow: Phaser.GameObjects.Image;
   telegraphGfx: Phaser.GameObjects.Graphics;
+  hpBarGfx: Phaser.GameObjects.Graphics;
 }
 
 interface BossObj {
@@ -151,6 +185,7 @@ interface BossObj {
 }
 
 interface PickupObj {
+  uid: number;
   active: boolean;
   kind: 'xp' | 'scrap' | 'medkit' | 'ammo' | 'weapon';
   x: number;
@@ -164,6 +199,35 @@ interface PickupObj {
   shadow: Phaser.GameObjects.Image;
   glow: Phaser.GameObjects.Image;
   label?: Phaser.GameObjects.Text;
+}
+
+interface RemotePlayerObj {
+  id: string;
+  name: string;
+  characterId: CharacterId;
+  variantId: string;
+  isHost: boolean;
+  connected: boolean;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  aimAngle: number;
+  animState: PlayerAnimState;
+  weaponId: WeaponId;
+  hp: number;
+  maxHp: number;
+  shield: number;
+  down: boolean;
+  kills: number;
+  lastAnim: string;
+  sprite: Phaser.GameObjects.Sprite;
+  shadow: Phaser.GameObjects.Image;
+  weaponSprite: Phaser.GameObjects.Image;
+  shieldRing: Phaser.GameObjects.Arc;
+  reviveRing: Phaser.GameObjects.Arc;
+  nameText: Phaser.GameObjects.Text;
+  hpGfx: Phaser.GameObjects.Graphics;
 }
 
 interface ParticleObj {
@@ -239,6 +303,23 @@ export class GameScene extends Phaser.Scene {
   private mode: GameMode = 'survival';
   private characterId: CharacterId = 'raven';
   private variantId = 'raven_standard';
+
+  // Co-op multiplayer state
+  private mpClient: MultiplayerClient | null = null;
+  private mpRoom: RoomState | null = null;
+  private mpLocalId: string | null = null;
+  private mpUnsubMsg: (() => void) | null = null;
+  private mpUnsubState: (() => void) | null = null;
+  private remotePlayers = new Map<string, RemotePlayerObj>();
+  private netInputTimer = 0;
+  private netSnapshotTimer = 0;
+  private playerDowned = false;
+  private localReviveProgress = 0;
+  private revivingTargetId: string | null = null;
+  private revivingTimer = 0;
+  private coopWaitingMutation = false;
+  private guestEnemiesRemaining = 0;
+  private nextPickupUid = 1;
 
   // Run state
   private isPaused = false;
@@ -359,6 +440,7 @@ export class GameScene extends Phaser.Scene {
     mode: GameMode;
     characterId: CharacterId;
     variantId?: string;
+    mpClient?: MultiplayerClient | null;
   }): void {
     this.inputMgr = data.inputMgr;
     this.saveSys = data.saveSys;
@@ -367,13 +449,20 @@ export class GameScene extends Phaser.Scene {
     this.mode = data.mode;
     this.characterId = data.characterId;
     this.variantId = data.variantId ?? getDefaultVariantId(data.characterId);
+    this.bindMultiplayerClient(data.mpClient ?? null);
   }
 
   create(): void {
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.unbindMultiplayerClient();
+      this.clearRemotePlayers();
+    });
     this.resetRunState();
     this.initPools();
-    this.buildArena(this.regionId, Math.floor(Math.random() * 1_000_000));
+    const initialSeed = this.isCoop() && this.mpRoom ? this.mpRoom.seed : Math.floor(Math.random() * 1_000_000);
+    this.buildArena(this.regionId, initialSeed);
     this.createPlayerVisuals();
+    this.syncRemotePlayersFromRoom();
     this.setupPointerListeners();
     this.startWave(1);
     this.audio.startMusic('combat');
@@ -409,6 +498,12 @@ export class GameScene extends Phaser.Scene {
     );
     this.playerHp = stats.maxHp;
     this.playerShield = stats.maxShield;
+    this.playerDowned = false;
+    this.localReviveProgress = 0;
+    this.revivingTargetId = null;
+    this.revivingTimer = 0;
+    this.coopWaitingMutation = false;
+    this.guestEnemiesRemaining = 0;
     this.shieldRegenDelay = 0;
     this.unit09ShieldTimer = 0;
     this.stealthTimer = 0;
@@ -490,6 +585,7 @@ export class GameScene extends Phaser.Scene {
       const shadow = this.add.image(-9999, -9999, 'fx_shadow').setDepth(4).setVisible(false);
       const sprite = this.add.sprite(-9999, -9999, 'sheet_enemy_crawler').setDepth(5).setVisible(false);
       const telegraphGfx = this.add.graphics().setDepth(4).setVisible(false);
+      const hpBarGfx = this.add.graphics().setDepth(8).setVisible(false);
       this.enemies.push({
         uid: this.nextEnemyUid++,
         active: false,
@@ -500,23 +596,42 @@ export class GameScene extends Phaser.Scene {
         vy: 0,
         hp: 0,
         maxHp: 1,
+        shieldHp: 0,
+        maxShieldHp: 0,
+        shieldCooldown: 0,
         speed: 100,
         damage: 10,
         radius: 14,
         attackCooldown: 0,
         windupTimer: 0,
+        windupDuration: 0.4,
         isWindingUp: false,
         hasAttackToken: false,
         flashTimer: 0,
+        attackAnimTimer: 0,
+        hurtAnimTimer: 0,
+        chargeBurstTimer: 0,
+        chargeDirX: 1,
+        chargeDirY: 0,
+        chargeHitDone: false,
+        evadeCooldown: 0,
+        evadeTimer: 0,
+        evadeDirX: 0,
+        evadeDirY: 0,
+        rallyTimer: 0,
+        rallyPulseCooldown: 0,
         slowTimer: 0,
         slowKind: 'toxic',
         koTimer: 0,
         strafeDir: 1,
         chargeTargetX: 0,
         chargeTargetY: 0,
+        facingLeft: false,
+        lastAnimKey: '',
         sprite,
         shadow,
         telegraphGfx,
+        hpBarGfx,
       });
     }
 
@@ -554,6 +669,7 @@ export class GameScene extends Phaser.Scene {
         .setVisible(false);
       const sprite = this.add.sprite(-9999, -9999, 'sheet_pickup_xp').setDepth(3).setVisible(false);
       this.pickups.push({
+        uid: this.nextPickupUid++,
         active: false,
         kind: 'xp',
         x: 0,
@@ -694,6 +810,7 @@ export class GameScene extends Phaser.Scene {
       e.sprite.setVisible(false);
       e.shadow.setVisible(false);
       e.telegraphGfx.setVisible(false);
+      e.hpBarGfx.setVisible(false);
     }
     this.boss.active = false;
     this.boss.sprite.setVisible(false);
@@ -867,8 +984,22 @@ export class GameScene extends Phaser.Scene {
       this.spawnPickup('ammo', lp.x, lp.y, 1);
     }
 
-    this.playerX = this.layout.playerSpawn.x;
-    this.playerY = this.layout.playerSpawn.y;
+    let spawnX = this.layout.playerSpawn.x;
+    let spawnY = this.layout.playerSpawn.y;
+    if (this.isCoop() && this.mpRoom && this.mpLocalId) {
+      const slotIdx = Math.max(0, this.mpRoom.players.findIndex((p) => p.id === this.mpLocalId));
+      const offsets: Array<[number, number]> = [
+        [-44, 0],
+        [44, 0],
+        [0, -44],
+        [0, 44],
+      ];
+      const [ox, oy] = offsets[slotIdx % offsets.length];
+      spawnX += ox;
+      spawnY += oy;
+    }
+    this.playerX = spawnX;
+    this.playerY = spawnY;
 
     const worldW = this.layout.cols * ts;
     const worldH = this.layout.rows * ts;
@@ -950,20 +1081,36 @@ export class GameScene extends Phaser.Scene {
   private startWave(waveNum: number): void {
     this.wave = waveNum;
     const cfg = getWaveConfig(waveNum, this.mode);
+    const coopPlayers = this.isCoop() && this.mpRoom ? Math.max(1, this.mpRoom.players.filter((p) => p.connected).length) : 1;
 
     // If region changed, rebuild procedural arena for new region
     if (cfg.regionId !== this.regionId) {
       this.clearActiveEntities();
-      this.buildArena(cfg.regionId, Math.floor(Math.random() * 1_000_000));
+      const waveSeed =
+        this.isCoop() && this.mpRoom
+          ? this.mpRoom.seed + waveNum * 997
+          : Math.floor(Math.random() * 1_000_000);
+      this.buildArena(cfg.regionId, waveSeed);
       this.playerSprite.setPosition(this.playerX, this.playerY);
       this.cameras.main.centerOn(this.playerX, this.playerY);
       this.invulnTimer = Math.max(this.invulnTimer, 1.2);
     }
 
-    this.waveEnemiesToSpawn = cfg.enemyCount;
+    // Revive downed player on wave transition in co-op
+    if (this.isCoop() && this.playerDowned) {
+      const stats = this.getCurrentPlayerStats();
+      this.playerDowned = false;
+      this.playerHp = Math.max(1, Math.round(stats.maxHp * 0.55));
+      this.invulnTimer = 1.6;
+      this.spawnFloatingText(this.playerX, this.playerY - 26, 'SQUAD REVIVED!', '#76ff3a');
+    }
+
+    const coopCountMult = coopPlayers > 1 ? 1 + (coopPlayers - 1) * 0.45 : 1;
+    this.waveEnemiesToSpawn = this.isCoopGuest() ? 0 : Math.round(cfg.enemyCount * coopCountMult);
     this.waveSpawnTimer = waveNum === 1 ? 0.9 : 0.4; // Approachable opening moment
     this.waveRewardGranted = false;
     this.endOfWaveMutationResolved = false;
+    this.coopWaitingMutation = false;
     this.portalActive = false;
     this.portalSprite.setVisible(false);
     this.portalLight.setVisible(false);
@@ -975,7 +1122,9 @@ export class GameScene extends Phaser.Scene {
     );
 
     if (cfg.isBossWave) {
-      this.spawnBoss(REGIONS[this.regionId].bossId);
+      if (!this.isCoopGuest()) {
+        this.spawnBoss(REGIONS[this.regionId].bossId);
+      }
       this.audio.playBossWarning();
       this.audio.startMusic('boss');
     } else {
@@ -988,10 +1137,13 @@ export class GameScene extends Phaser.Scene {
     this.bannerTimer = duration;
   }
 
-  public setPaused(paused: boolean): void {
+  public setPaused(paused: boolean, fromNetwork = false): void {
     this.isPaused = paused;
     if (paused) {
       this.inputMgr.clearAll();
+    }
+    if (!fromNetwork && this.isCoopHost() && this.mpClient && this.pendingMutations === 0) {
+      this.mpClient.send({ type: 'game:pause', paused });
     }
   }
 
@@ -1014,7 +1166,11 @@ export class GameScene extends Phaser.Scene {
 
     this.pendingMutations = 0;
     this.endOfWaveMutationResolved = true;
-    this.setPaused(false);
+    if (this.isCoop() && this.mpClient) {
+      this.coopWaitingMutation = (this.mpRoom?.waitingMutationIds.filter((w) => w !== this.mpLocalId).length ?? 0) > 0;
+      this.mpClient.send({ type: 'player:mutation_done' });
+    }
+    this.setPaused(false, true);
     this.pushHudSnapshot();
   }
 
@@ -1025,19 +1181,26 @@ export class GameScene extends Phaser.Scene {
       this.pendingMutations = 0;
       return false;
     }
-    this.setPaused(true);
+    if (this.isCoop() && this.mpClient) {
+      this.mpClient.send({ type: 'player:mutation_lock', pendingCount: this.pendingMutations });
+    }
+    this.setPaused(true, true);
     this.pushHudSnapshot();
     this.callbacks.onMutationChoice(choices);
     return true;
   }
 
-  public restartRun(mode: GameMode, characterId: CharacterId, variantId?: string): void {
+  public restartRun(mode: GameMode, characterId: CharacterId, variantId?: string, mpClient?: MultiplayerClient | null): void {
     this.mode = mode;
     this.characterId = characterId;
     this.variantId = variantId ?? getDefaultVariantId(characterId);
+    if (mpClient !== undefined) {
+      this.bindMultiplayerClient(mpClient);
+    }
     this.clearActiveEntities();
     this.resetRunState();
-    this.buildArena('dustlands', Math.floor(Math.random() * 1_000_000));
+    const initialSeed = this.isCoop() && this.mpRoom ? this.mpRoom.seed : Math.floor(Math.random() * 1_000_000);
+    this.buildArena('dustlands', initialSeed);
     const sheetKey = getVariantSheetKey(this.characterId, this.variantId);
     this.playerSprite.setTexture(sheetKey, 0);
     this.playerSprite.setPosition(this.playerX, this.playerY).setAlpha(1).setScale(1);
@@ -1046,6 +1209,7 @@ export class GameScene extends Phaser.Scene {
     this.playerSprite.play(`anim_${this.variantId}_idle`);
     this.lastPlayerAnim = `anim_${this.variantId}_idle`;
     this.playerWeaponSprite.setTexture(`weapon_${this.weaponSlots[0]!.defId}`).setVisible(true);
+    this.syncRemotePlayersFromRoom();
     this.cameras.main.centerOn(this.playerX, this.playerY);
     this.startWave(1);
     this.pushHudSnapshot();
@@ -1123,12 +1287,21 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.updatePlayer(dt);
+    this.updateRemotePlayers(dt);
     this.updateTurrets(dt);
     this.updateProjectiles(dt);
-    this.updateEnemies(dt);
-    this.updateBoss(dt);
-    this.updatePickups(dt);
-    this.updateWaveAndPortal(dt);
+    if (this.isCoopGuest()) {
+      this.interpolateGuestEntities(dt);
+    } else {
+      this.updateEnemies(dt);
+      this.updateBoss(dt);
+      this.updatePickups(dt);
+      this.updateWaveAndPortal(dt);
+    }
+
+    if (this.isCoop()) {
+      this.syncCoopNetwork(dt);
+    }
 
     this.hudSyncTimer += dt;
     if (this.hudSyncTimer >= 0.08) {
@@ -1251,6 +1424,31 @@ export class GameScene extends Phaser.Scene {
 
     // Movement
     const move = this.inputMgr.getMoveVector();
+
+    if (this.playerDowned) {
+      // Crawling state while awaiting squadmate revive
+      this.playerVx = move.x * stats.moveSpeed * 0.34;
+      this.playerVy = move.y * stats.moveSpeed * 0.34;
+      this.playerX += this.playerVx * dt;
+      this.playerY += this.playerVy * dt;
+      const resolved = this.resolveCircleObstacles(this.playerX, this.playerY, 12);
+      this.playerX = resolved.x;
+      this.playerY = resolved.y;
+      const downAnim = `anim_${this.variantId}_death`;
+      if (downAnim !== this.lastPlayerAnim) {
+        this.playerSprite.play(downAnim, true);
+        this.lastPlayerAnim = downAnim;
+      }
+      this.playerSprite.setPosition(this.playerX, this.playerY).setAlpha(0.75);
+      this.playerShadow.setPosition(this.playerX, this.playerY + 16);
+      this.playerLight.setPosition(this.playerX, this.playerY);
+      this.playerWeaponSprite.setVisible(false);
+      this.playerShieldRing.setVisible(false);
+      this.drawAimReticle();
+      return;
+    }
+
+    this.playerWeaponSprite.setVisible(true);
 
     // Dash input
     const dashRequested =
@@ -1604,6 +1802,19 @@ export class GameScene extends Phaser.Scene {
     this.audio.playShot(weapon.defId);
     this.addTrauma(def.explosiveRadius ? 0.34 : def.pellets > 1 ? 0.2 : 0.09);
 
+    if (this.isCoop() && this.mpClient) {
+      this.mpClient.send({
+        type: 'shot:fired',
+        payload: {
+          weaponId: weapon.defId,
+          x: muzzleX,
+          y: muzzleY,
+          aimAngle: this.playerAimAngle,
+          damageMultiplier: effectiveDmgMult,
+        },
+      });
+    }
+
     // Recoil kick
     this.playerVx -= Math.cos(this.playerAimAngle) * Math.min(90, def.knockback * 0.25);
     this.playerVy -= Math.sin(this.playerAimAngle) * Math.min(90, def.knockback * 0.25);
@@ -1823,6 +2034,18 @@ export class GameScene extends Phaser.Scene {
       this.spawnParticleBurst(this.playerX, this.playerY, 18, 0x84cc16, 175);
     }
 
+    if (this.isCoop() && this.mpClient) {
+      this.mpClient.send({
+        type: 'special:used',
+        payload: {
+          characterId: this.characterId,
+          x: this.playerX,
+          y: this.playerY,
+          aimAngle: this.playerAimAngle,
+        },
+      });
+    }
+
     this.pushHudSnapshot();
   }
 
@@ -1962,7 +2185,15 @@ export class GameScene extends Phaser.Scene {
           Math.abs(p.x - prop.x) < prop.w * 0.55 &&
           Math.abs(p.y - prop.y) < prop.h * 0.55
         ) {
-          this.damageProp(prop, p.damage);
+          if (this.isCoopGuest() && p.fromPlayer && this.mpClient) {
+            this.mpClient.send({
+              type: 'prop:hit',
+              payload: { x: prop.x, y: prop.y, damage: p.damage },
+            });
+            this.spawnParticleBurst(prop.x, prop.y, 4, 0xd97706, 70);
+          } else {
+            this.damageProp(prop, p.damage);
+          }
           if (p.explosiveRadius > 0) {
             this.detonateExplosion(p.x, p.y, p.explosiveRadius, p.damage);
           }
@@ -1980,7 +2211,24 @@ export class GameScene extends Phaser.Scene {
         if (this.boss.active && !p.hitIds.has(99999)) {
           if (Math.hypot(p.x - this.boss.x, p.y - this.boss.y) <= this.boss.radius + 6) {
             p.hitIds.add(99999);
-            this.damageBoss(p.damage, p.isCrit);
+            if (this.isCoopGuest() && this.mpClient) {
+              this.mpClient.send({
+                type: 'enemy:hit',
+                payload: {
+                  enemyUid: -1,
+                  damage: p.damage,
+                  isCrit: p.isCrit,
+                  kbX: 0,
+                  kbY: 0,
+                  isToxic: false,
+                  isCryo: false,
+                },
+              });
+              this.spawnParticleBurst(p.x, p.y, 5, p.isCrit ? 0xfacc15 : 0xf97316, 110);
+              this.audio.playHit(true);
+            } else {
+              this.damageBoss(p.damage, p.isCrit);
+            }
             if (p.explosiveRadius > 0) {
               this.detonateExplosion(p.x, p.y, p.explosiveRadius, p.damage);
               consumed = true;
@@ -2002,23 +2250,43 @@ export class GameScene extends Phaser.Scene {
             if (Math.hypot(p.x - e.x, p.y - e.y) <= e.radius + 6) {
               p.hitIds.add(e.uid);
               const dirLen = Math.hypot(p.vx, p.vy) || 1;
-              this.damageEnemy(
-                e,
-                p.damage,
-                p.isCrit,
-                (p.vx / dirLen) * p.knockback,
-                (p.vy / dirLen) * p.knockback,
-                p.isToxic || p.isCryo,
-                p.isCryo ? 'cryo' : 'toxic',
-              );
-              if (p.chainCount > 0) {
+              const kbX = (p.vx / dirLen) * p.knockback;
+              const kbY = (p.vy / dirLen) * p.knockback;
+              if (this.isCoopGuest() && this.mpClient) {
+                this.mpClient.send({
+                  type: 'enemy:hit',
+                  payload: {
+                    enemyUid: e.uid,
+                    damage: p.damage,
+                    isCrit: p.isCrit,
+                    kbX,
+                    kbY,
+                    isToxic: p.isToxic,
+                    isCryo: p.isCryo,
+                  },
+                });
+                this.audio.playHit(p.isCrit);
+                this.spawnParticleBurst(e.x, e.y, p.isCrit ? 8 : 4, p.isCrit ? 0xfacc15 : 0x76ff3a, 100);
+                this.spawnFloatingText(e.x, e.y - e.radius, p.isCrit ? `${p.damage}!` : `${p.damage}`, p.isCrit ? '#facc15' : '#ffffff');
+              } else {
+                this.damageEnemy(
+                  e,
+                  p.damage,
+                  p.isCrit,
+                  kbX,
+                  kbY,
+                  p.isToxic || p.isCryo,
+                  p.isCryo ? 'cryo' : 'toxic',
+                );
+              }
+              if (p.chainCount > 0 && !this.isCoopGuest()) {
                 this.triggerChainLightning(e, Math.round(p.damage * 0.65), p.chainCount);
               }
               if (p.explosiveRadius > 0) {
                 this.detonateExplosion(p.x, p.y, p.explosiveRadius, p.damage);
                 consumed = true;
                 break;
-              } else if (p.blastRatio > 0) {
+              } else if (p.blastRatio > 0 && !this.isCoopGuest()) {
                 this.dealAreaDamage(p.x, p.y, 56, Math.round(p.damage * p.blastRatio), 0xf97316, true);
               }
               if (p.piercingLeft > 0) {
@@ -2037,7 +2305,7 @@ export class GameScene extends Phaser.Scene {
         }
       } else {
         // Enemy projectile hitting player
-        if (Math.hypot(p.x - this.playerX, p.y - this.playerY) <= 13) {
+        if (!this.playerDowned && Math.hypot(p.x - this.playerX, p.y - this.playerY) <= 13) {
           this.damagePlayer(p.damage);
           p.active = false;
           p.sprite.setVisible(false);
@@ -2169,14 +2437,27 @@ export class GameScene extends Phaser.Scene {
   ): void {
     const stats = this.getCurrentPlayerStats();
     const isHeavyOrElite = e.defId === 'elite' || e.defId === 'brute';
-    const finalDamage = isHeavyOrElite
+    let remainingDmg = isHeavyOrElite
       ? Math.round(damage * stats.eliteBossDamageMultiplier)
       : damage;
 
-    e.hp -= finalDamage;
+    // Tactical energy shield absorption (e.g. Elite Tactician)
+    let hitShield = false;
+    if (e.shieldHp > 0) {
+      const absorbed = Math.min(e.shieldHp, remainingDmg);
+      e.shieldHp -= absorbed;
+      remainingDmg -= absorbed;
+      hitShield = true;
+      this.spawnParticleBurst(e.x, e.y, 5, 0x38bdf8, 120);
+    }
+
+    e.hp -= remainingDmg;
     e.flashTimer = 0.07;
-    e.vx += kbX;
-    e.vy += kbY;
+    if (!e.isWindingUp && e.chargeBurstTimer <= 0) {
+      e.hurtAnimTimer = 0.14;
+    }
+    e.vx += kbX * (e.defId === 'brute' ? 0.45 : 1);
+    e.vy += kbY * (e.defId === 'brute' ? 0.45 : 1);
     if (applySlow) {
       e.slowTimer = Math.max(e.slowTimer, slowKind === 'cryo' ? 2.6 : 1.8);
       e.slowKind = slowKind;
@@ -2187,31 +2468,48 @@ export class GameScene extends Phaser.Scene {
       e.x,
       e.y,
       isCrit ? 9 : 5,
-      isCrit ? 0xfacc15 : slowKind === 'cryo' && applySlow ? 0x38bdf8 : 0x76ff3a,
+      hitShield && remainingDmg <= 0
+        ? 0x38bdf8
+        : isCrit
+          ? 0xfacc15
+          : slowKind === 'cryo' && applySlow
+            ? 0x38bdf8
+            : 0x76ff3a,
       110,
     );
+    const totalShown = isHeavyOrElite
+      ? Math.round(damage * stats.eliteBossDamageMultiplier)
+      : damage;
     this.spawnFloatingText(
       e.x,
       e.y - e.radius,
-      isCrit ? `${finalDamage}!` : `${finalDamage}`,
-      isCrit ? '#facc15' : '#ffffff',
+      isCrit ? `${totalShown}!` : `${totalShown}`,
+      hitShield && remainingDmg <= 0 ? '#38bdf8' : isCrit ? '#facc15' : '#ffffff',
     );
 
     if (e.hp <= 0) {
-      e.koTimer = 0.28;
+      const wasPrimedExploder = e.defId === 'exploder' && e.isWindingUp;
+      const def = ENEMIES[e.defId];
+      e.koTimer = 0.3;
       e.hasAttackToken = false;
       e.isWindingUp = false;
+      e.chargeBurstTimer = 0;
       e.telegraphGfx.setVisible(false);
+      e.hpBarGfx.setVisible(false);
       e.sprite.clearTint().setTintMode(Phaser.TintModes.MULTIPLY);
       e.sprite.play(`anim_enemy_${e.defId}_death`);
-      const def = ENEMIES[e.defId];
       this.spawnDecal('decal_ichor', e.x, e.y, Number(def.color.replace('#', '0x')), 0.65);
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.025);
       this.kills += 1;
       this.score += def.scoreValue;
 
+      if (wasPrimedExploder) {
+        const chainR = Math.round((def.explodeRadius ?? 88) * 0.72);
+        this.detonateExplosion(e.x, e.y, chainR, Math.round(e.damage * 0.7), true);
+      }
+
       const killHeal = stats.healOnKill + (this.mutantFormTimer > 0 ? 3 : 0);
-      if (killHeal > 0 && this.playerHp < stats.maxHp) {
+      if (killHeal > 0 && this.playerHp < stats.maxHp && !this.playerDowned) {
         this.playerHp = Math.min(stats.maxHp, this.playerHp + killHeal);
       }
 
@@ -2296,7 +2594,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private damagePlayer(rawAmount: number): void {
-    if (this.invulnTimer > 0 || this.isEnding) return;
+    if (this.invulnTimer > 0 || this.isEnding || this.playerDowned) return;
     const stats = this.getCurrentPlayerStats();
     let dmg = Math.max(1, Math.round(rawAmount * (1 - stats.damageMitigation)));
 
@@ -2334,12 +2632,19 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (this.playerHp <= 0) {
-      this.triggerRunEnd(false);
+      const alivePeers = this.getAliveRemotePlayerCount();
+      if (this.isCoop() && alivePeers > 0) {
+        this.playerDowned = true;
+        this.showBanner('DOWNED — SQUADMATES CAN REVIVE YOU', 2.4);
+        this.spawnFloatingText(this.playerX, this.playerY - 24, 'DOWNED!', '#ef4444');
+      } else {
+        this.triggerRunEnd(false);
+      }
     }
     this.pushHudSnapshot();
   }
 
-  private triggerRunEnd(victory: boolean): void {
+  private triggerRunEnd(victory: boolean, fromNetwork = false): void {
     if (this.isEnding) return;
     this.isEnding = true;
     this.pendingEndVictory = victory;
@@ -2356,6 +2661,16 @@ export class GameScene extends Phaser.Scene {
       this.playerWeaponSprite.setVisible(false);
       this.playerSprite.clearTint().setTintMode(Phaser.TintModes.MULTIPLY);
       this.playerSprite.play(`anim_${this.variantId}_death`);
+    }
+    if (!fromNetwork && this.isCoopHost() && this.mpClient) {
+      this.mpClient.send({
+        type: 'run:ended',
+        victory,
+        score: this.score,
+        wave: this.wave,
+        kills: this.kills,
+        scrapEarned: this.scrapEarned,
+      });
     }
     this.pushHudSnapshot();
   }
@@ -2384,9 +2699,42 @@ export class GameScene extends Phaser.Scene {
     this.callbacks.onRunEnded(summary);
   }
 
+  private getEnemyTargetPoints(): AiTargetPoint[] {
+    const targets: AiTargetPoint[] = [];
+    if (!this.playerDowned && this.stealthTimer <= 0) {
+      targets.push({ id: 'local', x: this.playerX, y: this.playerY, weight: 1 });
+    }
+    for (const rp of this.remotePlayers.values()) {
+      if (rp.connected && !rp.down) {
+        targets.push({ id: rp.id, x: rp.x, y: rp.y, weight: 1 });
+      }
+    }
+    for (let i = 0; i < this.turrets.length; i++) {
+      const t = this.turrets[i];
+      if (t.active) {
+        targets.push({ id: `turret_${i}`, x: t.x, y: t.y, weight: 1.8 });
+      }
+    }
+    return targets;
+  }
+
+  private damageTargetAt(x: number, y: number, radius: number, amount: number): void {
+    if (!this.playerDowned && Math.hypot(this.playerX - x, this.playerY - y) <= radius) {
+      this.damagePlayer(amount);
+    }
+  }
+
   private updateEnemies(dt: number): void {
     let activeAttackTokens = this.enemies.filter((e) => e.active && e.hasAttackToken).length;
     const maxTokens = 5;
+
+    const targets = this.getEnemyTargetPoints();
+    const neighbors: SeparationNeighbor[] = [];
+    for (const other of this.enemies) {
+      if (other.active && other.koTimer <= 0) {
+        neighbors.push({ uid: other.uid, x: other.x, y: other.y, radius: other.radius });
+      }
+    }
 
     for (const e of this.enemies) {
       if (!e.active) continue;
@@ -2397,8 +2745,9 @@ export class GameScene extends Phaser.Scene {
         e.y += e.vy * dt;
         e.vx *= 0.85;
         e.vy *= 0.85;
-        e.sprite.setPosition(e.x, e.y).setAlpha(Math.max(0.15, e.koTimer / 0.28));
-        e.shadow.setPosition(e.x, e.y + e.radius * 0.72).setAlpha(Math.max(0, e.koTimer / 0.28));
+        e.hpBarGfx.setVisible(false);
+        e.sprite.setPosition(e.x, e.y).setAlpha(Math.max(0.15, e.koTimer / 0.3));
+        e.shadow.setPosition(e.x, e.y + e.radius * 0.72).setAlpha(Math.max(0, e.koTimer / 0.3));
         if (e.koTimer <= 0) {
           e.active = false;
           e.sprite.setVisible(false);
@@ -2406,6 +2755,15 @@ export class GameScene extends Phaser.Scene {
         }
         continue;
       }
+
+      if (e.attackCooldown > 0) e.attackCooldown -= dt;
+      if (e.attackAnimTimer > 0) e.attackAnimTimer -= dt;
+      if (e.hurtAnimTimer > 0) e.hurtAnimTimer -= dt;
+      if (e.evadeCooldown > 0) e.evadeCooldown -= dt;
+      if (e.evadeTimer > 0) e.evadeTimer -= dt;
+      if (e.rallyTimer > 0) e.rallyTimer -= dt;
+      if (e.shieldCooldown > 0) e.shieldCooldown -= dt;
+      if (e.rallyPulseCooldown > 0) e.rallyPulseCooldown -= dt;
 
       if (e.flashTimer > 0) {
         e.flashTimer -= dt;
@@ -2415,133 +2773,255 @@ export class GameScene extends Phaser.Scene {
         e.sprite
           .setTintMode(Phaser.TintModes.MULTIPLY)
           .setTint(e.slowKind === 'cryo' ? 0x38bdf8 : 0x76ff3a);
+      } else if (e.rallyTimer > 0) {
+        e.sprite.setTintMode(Phaser.TintModes.MULTIPLY).setTint(0xfef08a);
       } else {
         e.sprite.clearTint().setTintMode(Phaser.TintModes.MULTIPLY);
       }
 
-      if (e.attackCooldown > 0) e.attackCooldown -= dt;
-
       const def = ENEMIES[e.defId];
-      // If Nyx is cloaked in Phantom Cloak, enemies lose lock and circle confusedly
-      const dx = this.stealthTimer > 0 ? Math.cos(e.uid + this.elapsedSeconds * 1.5) * 120 : this.playerX - e.x;
-      const dy = this.stealthTimer > 0 ? Math.sin(e.uid + this.elapsedSeconds * 1.5) * 120 : this.playerY - e.y;
-      const dist = Math.hypot(dx, dy) || 1;
-      const nx = dx / dist;
-      const ny = dy / dist;
-      const speedMult = (e.slowTimer > 0 ? 0.55 : 1) * (this.stealthTimer > 0 ? 0.6 : 1);
+      const chosenTarget = selectBestTarget(e.x, e.y, targets);
+      const tx = chosenTarget ? chosenTarget.x : this.playerX;
+      const ty = chosenTarget ? chosenTarget.y : this.playerY;
+      const stealthedOnly = targets.length === 0;
+
+      // Elite Tactician shield recharge & pack rally pulse
+      if (def.id === 'elite') {
+        if (e.shieldHp <= 0 && e.shieldCooldown <= 0 && e.maxShieldHp > 0) {
+          e.shieldHp = Math.round(e.maxShieldHp * 0.65);
+          e.shieldCooldown = 9.0;
+          this.spawnParticleBurst(e.x, e.y, 8, 0x38bdf8, 110);
+        }
+        if (e.rallyPulseCooldown <= 0 && !e.isWindingUp) {
+          e.rallyPulseCooldown = 7.5;
+          let rallied = 0;
+          for (const ally of this.enemies) {
+            if (!ally.active || ally.koTimer > 0 || ally.uid === e.uid) continue;
+            if (Math.hypot(ally.x - e.x, ally.y - e.y) <= 210) {
+              ally.rallyTimer = 3.2;
+              rallied += 1;
+            }
+          }
+          if (rallied > 0) {
+            e.attackAnimTimer = 0.24;
+            const ring = this.add.circle(e.x, e.y, 190, 0xc084fc, 0.08).setStrokeStyle(2, 0xc084fc, 0.75).setDepth(4);
+            this.tweens.add({
+              targets: ring,
+              alpha: 0,
+              scale: 1.08,
+              duration: 320,
+              onComplete: () => ring.destroy(),
+            });
+          }
+        }
+      }
+
+      // Brute charging shoulder slam burst
+      if (e.chargeBurstTimer > 0) {
+        e.chargeBurstTimer -= dt;
+        const chargeSpd = e.speed * 3.15 * (e.slowTimer > 0 ? 0.65 : 1);
+        e.x += e.chargeDirX * chargeSpd * dt;
+        e.y += e.chargeDirY * chargeSpd * dt;
+        const resolved = this.resolveCircleObstacles(e.x, e.y, e.radius);
+        e.x = resolved.x;
+        e.y = resolved.y;
+        if (Math.random() < 0.6) {
+          this.spawnParticleBurst(e.x, e.y, 2, 0xf97316, 70);
+        }
+        if (!e.chargeHitDone && Math.hypot(tx - e.x, ty - e.y) <= e.radius + 22) {
+          e.chargeHitDone = true;
+          this.damageTargetAt(e.x, e.y, e.radius + 26, e.damage);
+          this.addTrauma(0.24);
+        }
+        this.playEnemyAnim(e, `anim_enemy_${e.defId}_attack`, e.chargeDirX < 0);
+        e.sprite.setPosition(e.x, e.y);
+        e.shadow.setPosition(e.x, e.y + e.radius * 0.72);
+        this.drawEnemyStatusOverlays(e, def);
+        continue;
+      }
 
       // Telegraph windup resolution
       if (e.isWindingUp) {
         e.windupTimer -= dt;
         this.drawEnemyTelegraph(e, def);
-        e.sprite.play(`anim_enemy_${e.defId}_windup`, true);
+        this.playEnemyAnim(e, `anim_enemy_${e.defId}_windup`, e.chargeTargetX < e.x);
         if (e.windupTimer <= 0) {
           e.isWindingUp = false;
           e.hasAttackToken = false;
           e.telegraphGfx.setVisible(false);
           e.attackCooldown = def.attackCooldown;
-          this.executeEnemyAttack(e, def);
+          this.executeEnemyAttack(e, def, tx, ty);
         }
         e.sprite.setPosition(e.x, e.y);
         e.shadow.setPosition(e.x, e.y + e.radius * 0.72);
+        this.drawEnemyStatusOverlays(e, def);
         continue;
       }
 
-      let moveVx = 0;
-      let moveVy = 0;
+      const steer = computeEnemyAiStep({
+        uid: e.uid,
+        policy: def.policy,
+        x: e.x,
+        y: e.y,
+        speed: e.speed,
+        targetX: tx,
+        targetY: ty,
+        elapsedSeconds: this.elapsedSeconds,
+        strafeDir: e.strafeDir,
+        slowTimer: e.slowTimer,
+        rallyTimer: e.rallyTimer,
+        stealthedTarget: stealthedOnly,
+        evadeTimer: e.evadeTimer,
+        evadeDirX: e.evadeDirX,
+        evadeDirY: e.evadeDirY,
+      });
 
-      // Distinct AI movement policies
-      switch (def.policy) {
-        case 'swarmer': {
-          const jitter = Math.sin(this.elapsedSeconds * 5 + e.uid) * 0.35;
-          moveVx = (nx - ny * jitter) * e.speed * speedMult;
-          moveVy = (ny + nx * jitter) * e.speed * speedMult;
-          break;
-        }
-        case 'kiter': {
-          if (dist > 250) {
-            moveVx = nx * e.speed * speedMult;
-            moveVy = ny * e.speed * speedMult;
-          } else if (dist < 155) {
-            moveVx = -nx * e.speed * speedMult;
-            moveVy = -ny * e.speed * speedMult;
-          } else {
-            moveVx = -ny * e.strafeDir * e.speed * 0.65 * speedMult;
-            moveVy = nx * e.strafeDir * e.speed * 0.65 * speedMult;
-          }
-          break;
-        }
-        case 'juggernaut': {
-          moveVx = nx * e.speed * speedMult;
-          moveVy = ny * e.speed * speedMult;
-          break;
-        }
-        case 'flanker': {
-          const approach = dist > 160 ? 0.8 : -0.2;
-          moveVx = (nx * approach - ny * e.strafeDir * 0.85) * e.speed * speedMult;
-          moveVy = (ny * approach + nx * e.strafeDir * 0.85) * e.speed * speedMult;
-          break;
-        }
-        case 'orbiter': {
-          const radial = dist > 235 ? 0.65 : dist < 165 ? -0.65 : 0;
-          moveVx = (nx * radial - ny * e.strafeDir) * e.speed * speedMult;
-          moveVy = (ny * radial + nx * e.strafeDir) * e.speed * speedMult;
-          break;
-        }
-        case 'kamikaze': {
-          moveVx = nx * e.speed * speedMult;
-          moveVy = ny * e.speed * speedMult;
-          break;
-        }
-        case 'elite_tactician': {
-          const radial = dist > 250 ? 0.7 : dist < 170 ? -0.5 : 0;
-          moveVx = (nx * radial - ny * e.strafeDir * 0.75) * e.speed * speedMult;
-          moveVy = (ny * radial + nx * e.strafeDir * 0.75) * e.speed * speedMult;
-          break;
-        }
+      // Scavenger lateral sidestep evade burst when closing or targeted
+      if (
+        def.policy === 'flanker' &&
+        e.evadeCooldown <= 0 &&
+        e.evadeTimer <= 0 &&
+        steer.dist > 95 &&
+        steer.dist < 270 &&
+        !stealthedOnly
+      ) {
+        e.evadeTimer = 0.22;
+        e.evadeCooldown = 3.2;
+        e.evadeDirX = -steer.ny * e.strafeDir;
+        e.evadeDirY = steer.nx * e.strafeDir;
+        e.strafeDir = -e.strafeDir;
+        this.spawnParticleBurst(e.x, e.y, 4, 0xfbbf24, 90);
       }
 
-      e.vx = e.vx * 0.82 + moveVx * 0.18;
-      e.vy = e.vy * 0.82 + moveVy * 0.18;
+      const avoided = applyWallSlideAndSeparation(
+        e.uid,
+        e.x,
+        e.y,
+        e.radius,
+        steer.desiredVx,
+        steer.desiredVy,
+        e.strafeDir,
+        neighbors,
+        (px, py) => this.pointHitsWall(px, py),
+      );
+      if (avoided.reverseStrafe) {
+        e.strafeDir = -e.strafeDir;
+      }
+
+      e.vx = e.vx * 0.78 + avoided.vx * 0.22;
+      e.vy = e.vy * 0.78 + avoided.vy * 0.22;
       e.x += e.vx * dt;
       e.y += e.vy * dt;
 
       const resolved = this.resolveCircleObstacles(e.x, e.y, e.radius);
       e.x = resolved.x;
       e.y = resolved.y;
-      e.sprite.setPosition(e.x, e.y).setFlipX(nx < 0);
-      e.sprite.play(`anim_enemy_${e.defId}_move`, true);
+      e.facingLeft = steer.facingLeft;
+      e.sprite.setPosition(e.x, e.y);
       e.shadow.setPosition(e.x, e.y + e.radius * 0.72);
 
+      const moveSpeedMag = Math.hypot(e.vx, e.vy);
+      if (e.attackAnimTimer > 0) {
+        this.playEnemyAnim(e, `anim_enemy_${e.defId}_attack`, e.facingLeft);
+      } else if (e.hurtAnimTimer > 0) {
+        this.playEnemyAnim(e, `anim_enemy_${e.defId}_hurt`, e.facingLeft);
+      } else if (moveSpeedMag < 10) {
+        this.playEnemyAnim(e, `anim_enemy_${e.defId}_idle`, e.facingLeft);
+      } else {
+        this.playEnemyAnim(e, `anim_enemy_${e.defId}_move`, e.facingLeft);
+      }
+
+      this.drawEnemyStatusOverlays(e, def);
+
       // Start attack windup if in range & token available
-      if (e.attackCooldown <= 0 && dist <= def.attackRange) {
+      if (!stealthedOnly && e.attackCooldown <= 0 && steer.dist <= def.attackRange) {
         if (def.policy === 'kamikaze' || activeAttackTokens < maxTokens) {
           e.isWindingUp = true;
+          e.windupDuration = def.windupTime;
           e.windupTimer = def.windupTime;
           e.hasAttackToken = true;
-          e.chargeTargetX = this.playerX;
-          e.chargeTargetY = this.playerY;
+          e.chargeTargetX = tx;
+          e.chargeTargetY = ty;
           activeAttackTokens += 1;
         }
       }
 
       // Direct melee contact for crawlers/brutes
-      if (dist <= e.radius + 11 && e.attackCooldown <= 0 && !def.projectileSpeed && def.policy !== 'kamikaze') {
-        this.damagePlayer(e.damage);
+      if (
+        !stealthedOnly &&
+        steer.dist <= e.radius + 11 &&
+        e.attackCooldown <= 0 &&
+        !def.projectileSpeed &&
+        def.policy !== 'kamikaze'
+      ) {
+        this.damageTargetAt(e.x, e.y, e.radius + 16, e.damage);
         e.attackCooldown = def.attackCooldown;
+        e.attackAnimTimer = 0.2;
+      }
+    }
+  }
+
+  private playEnemyAnim(e: EnemyObj, animKey: string, facingLeft: boolean): void {
+    e.sprite.setFlipX(facingLeft);
+    if (e.lastAnimKey !== animKey) {
+      e.sprite.play(animKey, true);
+      e.lastAnimKey = animKey;
+    }
+  }
+
+  private drawEnemyStatusOverlays(e: EnemyObj, def: typeof ENEMIES[EnemyId]): void {
+    const g = e.hpBarGfx;
+    const showBar = e.hp < e.maxHp || e.shieldHp > 0 || def.id === 'elite' || def.id === 'brute' || e.rallyTimer > 0;
+    if (!showBar) {
+      g.setVisible(false);
+      return;
+    }
+    g.clear().setVisible(true);
+
+    if (e.shieldHp > 0) {
+      g.lineStyle(2, 0x38bdf8, 0.72);
+      g.strokeCircle(e.x, e.y, e.radius + 5);
+    } else if (e.rallyTimer > 0) {
+      g.lineStyle(1.5, 0xfacc15, 0.58);
+      g.strokeCircle(e.x, e.y, e.radius + 4);
+    }
+
+    if (e.hp < e.maxHp || e.shieldHp > 0) {
+      const barW = Math.max(24, e.radius * 1.9);
+      const barX = e.x - barW * 0.5;
+      const barY = e.y - e.radius - 10;
+      g.fillStyle(0x090b0c, 0.85);
+      g.fillRect(barX - 1, barY - 1, barW + 2, e.maxShieldHp > 0 ? 7 : 5);
+      const hpRatio = Math.max(0, Math.min(1, e.hp / Math.max(1, e.maxHp)));
+      g.fillStyle(def.id === 'elite' ? 0xc084fc : def.id === 'brute' ? 0xf97316 : 0xef4444, 1);
+      g.fillRect(barX, barY, barW * hpRatio, 3);
+      if (e.maxShieldHp > 0 && e.shieldHp > 0) {
+        const shRatio = Math.max(0, Math.min(1, e.shieldHp / e.maxShieldHp));
+        g.fillStyle(0x38bdf8, 1);
+        g.fillRect(barX, barY + 3, barW * shRatio, 2);
       }
     }
   }
 
   private drawEnemyTelegraph(e: EnemyObj, def: typeof ENEMIES[EnemyId]): void {
     e.telegraphGfx.clear().setVisible(true);
+    const progress = 1 - Math.max(0, e.windupTimer / Math.max(0.05, e.windupDuration));
     if (def.policy === 'kamikaze') {
+      const r = def.explodeRadius ?? 88;
       e.telegraphGfx.lineStyle(2, 0xef4444, 0.9);
-      e.telegraphGfx.fillStyle(0xef4444, 0.2);
-      e.telegraphGfx.fillCircle(e.x, e.y, def.explodeRadius ?? 84);
-      e.telegraphGfx.strokeCircle(e.x, e.y, def.explodeRadius ?? 84);
+      e.telegraphGfx.fillStyle(0xef4444, 0.14 + progress * 0.24);
+      e.telegraphGfx.fillCircle(e.x, e.y, r * (0.4 + progress * 0.6));
+      e.telegraphGfx.strokeCircle(e.x, e.y, r);
+    } else if (def.policy === 'juggernaut') {
+      const ang = Math.atan2(e.chargeTargetY - e.y, e.chargeTargetX - e.x);
+      const endX = e.x + Math.cos(ang) * 145;
+      const endY = e.y + Math.sin(ang) * 145;
+      e.telegraphGfx.lineStyle(12, 0xf97316, 0.28 + progress * 0.32);
+      e.telegraphGfx.lineBetween(e.x, e.y, endX, endY);
+      e.telegraphGfx.lineStyle(2, 0xfef08a, 0.85);
+      e.telegraphGfx.strokeCircle(e.x, e.y, e.radius + 10);
     } else if (def.projectileSpeed) {
-      e.telegraphGfx.lineStyle(1.5, 0xfacc15, 0.7);
+      e.telegraphGfx.lineStyle(1.5, def.id === 'spitter' ? 0x76ff3a : 0xfacc15, 0.45 + progress * 0.45);
       e.telegraphGfx.lineBetween(e.x, e.y, e.chargeTargetX, e.chargeTargetY);
     } else {
       e.telegraphGfx.lineStyle(2, 0xf97316, 0.85);
@@ -2549,23 +3029,46 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private executeEnemyAttack(e: EnemyObj, def: typeof ENEMIES[EnemyId]): void {
-    const dist = Math.hypot(this.playerX - e.x, this.playerY - e.y);
+  private executeEnemyAttack(
+    e: EnemyObj,
+    def: typeof ENEMIES[EnemyId],
+    tx = this.playerX,
+    ty = this.playerY,
+  ): void {
+    e.attackAnimTimer = 0.24;
+    const dist = Math.hypot(tx - e.x, ty - e.y);
 
     if (def.policy === 'kamikaze') {
-      const r = def.explodeRadius ?? 86;
+      const r = def.explodeRadius ?? 88;
       this.detonateExplosion(e.x, e.y, r, e.damage, true);
       e.active = false;
       e.sprite.setVisible(false);
       e.shadow.setVisible(false);
+      e.hpBarGfx.setVisible(false);
+      return;
+    }
+
+    if (def.policy === 'juggernaut') {
+      const ang = Math.atan2(e.chargeTargetY - e.y, e.chargeTargetX - e.x);
+      e.chargeDirX = Math.cos(ang);
+      e.chargeDirY = Math.sin(ang);
+      e.chargeBurstTimer = 0.26;
+      e.chargeHitDone = false;
+      this.spawnParticleBurst(e.x, e.y, 10, 0xf97316, 130);
       return;
     }
 
     if (def.projectileSpeed) {
-      const baseAngle = Math.atan2(this.playerY - e.y, this.playerX - e.x);
-      const count = def.id === 'elite' ? 3 : 1;
-      for (let i = 0; i < count; i++) {
-        const offset = count === 3 ? (i - 1) * 0.22 : 0;
+      const baseAngle = Math.atan2(ty - e.y, tx - e.x);
+      const offsets =
+        def.id === 'elite'
+          ? [-0.22, 0, 0.22]
+          : def.id === 'scavenger'
+            ? [-0.1, 0.1]
+            : def.id === 'drone'
+              ? [-0.07, 0.07]
+              : [0];
+      for (const offset of offsets) {
         const a = baseAngle + offset;
         this.spawnProjectile({
           fromPlayer: false,
@@ -2576,7 +3079,7 @@ export class GameScene extends Phaser.Scene {
           damage: e.damage,
           isCrit: false,
           knockback: 0,
-          rangeLeft: 480,
+          rangeLeft: 500,
           piercingLeft: 0,
           explosiveRadius: 0,
           blastRatio: 0,
@@ -2591,7 +3094,7 @@ export class GameScene extends Phaser.Scene {
 
     // Melee lunge / slam
     if (dist <= def.attackRange + 26) {
-      this.damagePlayer(e.damage);
+      this.damageTargetAt(e.x, e.y, def.attackRange + 28, e.damage);
     }
   }
 
@@ -2821,18 +3324,36 @@ export class GameScene extends Phaser.Scene {
     slot.vy = 0;
     slot.maxHp = Math.round(def.maxHp * cfg.hpScale);
     slot.hp = slot.maxHp;
+    slot.maxShieldHp = defId === 'elite' ? Math.round(slot.maxHp * 0.35) : 0;
+    slot.shieldHp = slot.maxShieldHp;
+    slot.shieldCooldown = 0;
     slot.speed = def.speed * cfg.speedScale;
     slot.damage = def.damage;
     slot.radius = def.radius;
     slot.attackCooldown = 0.4 + Math.random() * 0.5;
     slot.windupTimer = 0;
+    slot.windupDuration = def.windupTime;
     slot.isWindingUp = false;
     slot.hasAttackToken = false;
     slot.flashTimer = 0;
+    slot.attackAnimTimer = 0;
+    slot.hurtAnimTimer = 0;
+    slot.chargeBurstTimer = 0;
+    slot.chargeDirX = 1;
+    slot.chargeDirY = 0;
+    slot.chargeHitDone = false;
+    slot.evadeCooldown = 1.0 + Math.random() * 1.5;
+    slot.evadeTimer = 0;
+    slot.evadeDirX = 0;
+    slot.evadeDirY = 0;
+    slot.rallyTimer = 0;
+    slot.rallyPulseCooldown = 2.0 + Math.random() * 2.5;
     slot.slowTimer = 0;
     slot.slowKind = 'toxic';
     slot.koTimer = 0;
     slot.strafeDir = Math.random() < 0.5 ? 1 : -1;
+    slot.facingLeft = false;
+    slot.lastAnimKey = '';
     slot.sprite
       .setTexture(`sheet_enemy_${defId}`, 0)
       .setPosition(sx, sy)
@@ -2840,12 +3361,14 @@ export class GameScene extends Phaser.Scene {
       .clearTint()
       .setVisible(true);
     slot.sprite.play(`anim_enemy_${defId}_move`);
+    slot.lastAnimKey = `anim_enemy_${defId}_move`;
     slot.shadow
       .setPosition(sx, sy + def.radius * 0.72)
       .setScale(def.radius > 17 ? 1.35 : 0.9)
       .setAlpha(0.9)
       .setVisible(true);
     slot.telegraphGfx.clear().setVisible(false);
+    slot.hpBarGfx.clear().setVisible(false);
   }
 
   private updateWaveAndPortal(dt: number): void {
@@ -2888,6 +3411,13 @@ export class GameScene extends Phaser.Scene {
         return;
       }
 
+      // In co-op, wait until all connected squadmates finish choosing mutations
+      if (this.isCoop() && this.mpRoom && this.mpRoom.waitingMutationIds.length > 0) {
+        this.coopWaitingMutation = true;
+        return;
+      }
+      this.coopWaitingMutation = false;
+
       const nextCfg = getWaveConfig(this.wave + 1, this.mode);
       if (nextCfg.regionId !== this.regionId) {
         if (!this.portalActive) {
@@ -2896,10 +3426,12 @@ export class GameScene extends Phaser.Scene {
           this.portalLight.setVisible(true);
           this.showBanner('SECTOR CLEAR — ENTER EXIT PORTAL', 3.0);
         }
-        if (
-          Math.hypot(this.playerX - this.layout.portalPoint.x, this.playerY - this.layout.portalPoint.y) <=
-          34
-        ) {
+        const playerNearPortal =
+          Math.hypot(this.playerX - this.layout.portalPoint.x, this.playerY - this.layout.portalPoint.y) <= 34 ||
+          Array.from(this.remotePlayers.values()).some(
+            (rp) => rp.connected && !rp.down && Math.hypot(rp.x - this.layout.portalPoint.x, rp.y - this.layout.portalPoint.y) <= 34,
+          );
+        if (playerNearPortal) {
           this.waveClearDelay = 0;
           this.startWave(this.wave + 1);
         }
@@ -3010,8 +3542,18 @@ export class GameScene extends Phaser.Scene {
         pk.label.setPosition(pk.x, pk.y - 18 + bob);
       }
 
-      if (dist <= 22) {
-        this.collectPickup(pk);
+      if (dist <= 22 && !this.playerDowned) {
+        if (this.isCoopGuest() && this.mpClient) {
+          this.mpClient.send({ type: 'pickup:collect', payload: { pickupId: pk.uid } });
+          pk.active = false;
+          pk.sprite.setVisible(false);
+          pk.shadow.setVisible(false);
+          pk.glow.setVisible(false);
+          pk.label?.destroy();
+          pk.label = undefined;
+        } else {
+          this.collectPickup(pk);
+        }
       }
     }
   }
@@ -3428,6 +3970,24 @@ export class GameScene extends Phaser.Scene {
         }
       : null;
 
+    const coopSquad =
+      this.isCoop() && this.mpRoom
+        ? this.mpRoom.players
+            .filter((p) => p.id !== this.mpLocalId)
+            .map((p) => ({
+              id: p.id,
+              name: p.name,
+              characterId: p.characterId,
+              variantId: p.variantId,
+              hp: p.hp,
+              maxHp: p.maxHp,
+              down: p.down,
+              connected: p.connected,
+              isHost: p.isHost,
+              kills: p.kills,
+            }))
+        : undefined;
+
     this.callbacks.onHudUpdate({
       hp: Math.max(0, Math.round(this.playerHp)),
       maxHp: stats.maxHp,
@@ -3440,7 +4000,9 @@ export class GameScene extends Phaser.Scene {
       wave: this.wave,
       regionId: this.regionId,
       regionName: REGIONS[this.regionId].name,
-      enemiesRemaining: activeEnemies + this.waveEnemiesToSpawn + (this.boss.active ? 1 : 0),
+      enemiesRemaining: this.isCoopGuest()
+        ? this.guestEnemiesRemaining
+        : activeEnemies + this.waveEnemiesToSpawn + (this.boss.active ? 1 : 0),
       portalActive: this.portalActive,
       score: this.score,
       scrapEarned: this.scrapEarned,
@@ -3455,8 +4017,718 @@ export class GameScene extends Phaser.Scene {
       weapons: [toSnap(w0)!, toSnap(w1)],
       mutations: { ...this.mutations },
       boss: bossSnap,
-      bannerText: this.bannerText,
+      bannerText: this.coopWaitingMutation ? 'WAITING FOR SQUAD EVOLUTIONS...' : this.bannerText,
       lowHp: this.playerHp > 0 && this.playerHp / stats.maxHp <= 0.32,
+      downed: this.playerDowned,
+      reviveProgress: this.localReviveProgress,
+      coopRoomCode: this.mpRoom?.code,
+      coopIsHost: this.isCoopHost(),
+      coopWaitingMutation: this.coopWaitingMutation,
+      coopSquad,
     });
+  }
+
+  // ============================================================
+  // CO-OP MULTIPLAYER RUNTIME HELPERS
+  // ============================================================
+
+  private isCoop(): boolean {
+    return Boolean(this.mpClient && this.mpRoom && this.mpLocalId);
+  }
+
+  private isCoopHost(): boolean {
+    return Boolean(this.isCoop() && this.mpRoom!.hostId === this.mpLocalId);
+  }
+
+  private isCoopGuest(): boolean {
+    return Boolean(this.isCoop() && this.mpRoom!.hostId !== this.mpLocalId);
+  }
+
+  private getAliveRemotePlayerCount(): number {
+    let alive = 0;
+    for (const rp of this.remotePlayers.values()) {
+      if (rp.connected && !rp.down) alive += 1;
+    }
+    return alive;
+  }
+
+  private bindMultiplayerClient(client: MultiplayerClient | null): void {
+    this.unbindMultiplayerClient();
+    this.mpClient = client;
+    if (!client) {
+      this.mpRoom = null;
+      this.mpLocalId = null;
+      return;
+    }
+    const st = client.getState();
+    this.mpRoom = st.room;
+    this.mpLocalId = st.playerId;
+
+    this.mpUnsubState = client.subscribeState((next) => {
+      this.mpRoom = next.room;
+      this.mpLocalId = next.playerId;
+      if (next.room) {
+        this.syncRemotePlayersFromRoom();
+      }
+    });
+
+    this.mpUnsubMsg = client.subscribeMessages((msg) => {
+      this.handleMultiplayerMessage(msg);
+    });
+  }
+
+  private unbindMultiplayerClient(): void {
+    this.mpUnsubMsg?.();
+    this.mpUnsubMsg = null;
+    this.mpUnsubState?.();
+    this.mpUnsubState = null;
+  }
+
+  private clearRemotePlayers(): void {
+    for (const rp of this.remotePlayers.values()) {
+      rp.sprite.destroy();
+      rp.shadow.destroy();
+      rp.weaponSprite.destroy();
+      rp.shieldRing.destroy();
+      rp.reviveRing.destroy();
+      rp.nameText.destroy();
+      rp.hpGfx.destroy();
+    }
+    this.remotePlayers.clear();
+  }
+
+  private syncRemotePlayersFromRoom(): void {
+    if (!this.mpRoom || !this.mpLocalId || !this.add) return;
+    const seen = new Set<string>();
+    for (const p of this.mpRoom.players) {
+      if (p.id === this.mpLocalId) continue;
+      seen.add(p.id);
+      let rp = this.remotePlayers.get(p.id);
+      if (!rp) {
+        const sheetKey = getVariantSheetKey(p.characterId, p.variantId);
+        const shadow = this.add.image(p.x, p.y + 13, 'fx_shadow').setDepth(4);
+        const shieldRing = this.add
+          .circle(p.x, p.y, 22, 0x38bdf8, 0.14)
+          .setStrokeStyle(2, 0x38bdf8, 0.85)
+          .setDepth(4)
+          .setVisible(false);
+        const reviveRing = this.add
+          .circle(p.x, p.y, 28, 0x76ff3a, 0.1)
+          .setStrokeStyle(2, 0x76ff3a, 0.9)
+          .setDepth(4)
+          .setVisible(false);
+        const sprite = this.add.sprite(p.x, p.y, sheetKey).setDepth(6);
+        sprite.play(`anim_${p.variantId}_idle`);
+        const spec = WEAPON_ATTACH_SPECS[p.weaponId];
+        const weaponSprite = this.add
+          .image(p.x, p.y, `weapon_${p.weaponId}`)
+          .setOrigin(spec.gripOriginX, spec.gripOriginY)
+          .setDepth(7);
+        const nameText = this.add
+          .text(p.x, p.y - 30, p.name, {
+            fontFamily: 'IBM Plex Mono, monospace',
+            fontSize: '10px',
+            fontStyle: 'bold',
+            color: '#7dd3fc',
+            stroke: '#090b0c',
+            strokeThickness: 3,
+          })
+          .setOrigin(0.5)
+          .setDepth(12);
+        const hpGfx = this.add.graphics().setDepth(12);
+
+        rp = {
+          id: p.id,
+          name: p.name,
+          characterId: p.characterId,
+          variantId: p.variantId,
+          isHost: p.isHost,
+          connected: p.connected,
+          x: p.x,
+          y: p.y,
+          targetX: p.x,
+          targetY: p.y,
+          aimAngle: p.aimAngle,
+          animState: p.animState,
+          weaponId: p.weaponId,
+          hp: p.hp,
+          maxHp: p.maxHp,
+          shield: p.shield,
+          down: p.down,
+          kills: p.kills,
+          lastAnim: '',
+          sprite,
+          shadow,
+          weaponSprite,
+          shieldRing,
+          reviveRing,
+          nameText,
+          hpGfx,
+        };
+        this.remotePlayers.set(p.id, rp);
+      } else {
+        rp.name = p.name;
+        rp.isHost = p.isHost;
+        rp.connected = p.connected;
+        rp.targetX = p.x;
+        rp.targetY = p.y;
+        rp.aimAngle = p.aimAngle;
+        rp.animState = p.animState;
+        if (rp.weaponId !== p.weaponId) {
+          rp.weaponId = p.weaponId;
+          rp.weaponSprite.setTexture(`weapon_${p.weaponId}`);
+        }
+        rp.hp = p.hp;
+        rp.maxHp = p.maxHp;
+        rp.shield = p.shield;
+        rp.down = p.down;
+        rp.kills = p.kills;
+      }
+    }
+
+    for (const [id, rp] of this.remotePlayers.entries()) {
+      if (!seen.has(id)) {
+        rp.sprite.destroy();
+        rp.shadow.destroy();
+        rp.weaponSprite.destroy();
+        rp.shieldRing.destroy();
+        rp.reviveRing.destroy();
+        rp.nameText.destroy();
+        rp.hpGfx.destroy();
+        this.remotePlayers.delete(id);
+      }
+    }
+  }
+
+  private updateRemotePlayers(dt: number): void {
+    let nearDownTarget: RemotePlayerObj | null = null;
+
+    for (const rp of this.remotePlayers.values()) {
+      if (!rp.connected) {
+        rp.sprite.setAlpha(0.3);
+        rp.weaponSprite.setVisible(false);
+        rp.nameText.setText(`${rp.name} (OFFLINE)`);
+        continue;
+      }
+
+      const lerpAlpha = Math.min(1, dt * 15);
+      rp.x += (rp.targetX - rp.x) * lerpAlpha;
+      rp.y += (rp.targetY - rp.y) * lerpAlpha;
+
+      const anim = rp.down ? `anim_${rp.variantId}_death` : `anim_${rp.variantId}_${rp.animState}`;
+      if (rp.lastAnim !== anim) {
+        rp.sprite.play(anim, true);
+        rp.lastAnim = anim;
+      }
+      rp.sprite.setPosition(rp.x, rp.y).setFlipX(Math.cos(rp.aimAngle) < 0).setAlpha(rp.down ? 0.65 : 1);
+      rp.shadow.setPosition(rp.x, rp.y + 16);
+      rp.nameText.setPosition(rp.x, rp.y - 32).setText(rp.down ? `${rp.name} [REVIVE]` : rp.name);
+      rp.nameText.setColor(rp.down ? '#fca5a5' : '#7dd3fc');
+
+      if (rp.down) {
+        rp.weaponSprite.setVisible(false);
+        rp.shieldRing.setVisible(false);
+        rp.reviveRing.setPosition(rp.x, rp.y).setVisible(true);
+        if (!this.playerDowned && Math.hypot(rp.x - this.playerX, rp.y - this.playerY) <= 52) {
+          nearDownTarget = rp;
+        }
+      } else {
+        rp.reviveRing.setVisible(false);
+        rp.weaponSprite.setVisible(true);
+        const frameIdx = rp.sprite.anims.currentFrame?.index ?? 0;
+        const wx = computeWeaponTransform({
+          playerX: rp.x,
+          playerY: rp.y,
+          aimAngle: rp.aimAngle,
+          characterId: rp.characterId,
+          variantId: rp.variantId,
+          weaponId: rp.weaponId,
+          animState: rp.animState,
+          animFrameOffset: frameIdx,
+          shootProgress: rp.animState === 'shoot' ? 0.5 : 0,
+          reloadProgress: 0,
+          scaleMult: 1,
+        });
+        rp.weaponSprite
+          .setPosition(wx.x, wx.y)
+          .setOrigin(wx.originX, wx.originY)
+          .setRotation(wx.rotation)
+          .setFlipY(wx.flipY)
+          .setDepth(wx.depth)
+          .setScale(wx.scale);
+        rp.shieldRing.setPosition(rp.x, rp.y).setVisible(rp.shield > 0);
+      }
+
+      rp.hpGfx.clear();
+      const bw = 28;
+      rp.hpGfx.fillStyle(0x090b0c, 0.85);
+      rp.hpGfx.fillRect(rp.x - bw * 0.5 - 1, rp.y - 25, bw + 2, 5);
+      rp.hpGfx.fillStyle(rp.down ? 0xef4444 : 0x76ff3a, 1);
+      rp.hpGfx.fillRect(rp.x - bw * 0.5, rp.y - 24, bw * Math.max(0, Math.min(1, rp.hp / Math.max(1, rp.maxHp))), 3);
+    }
+
+    // Revive downed squadmate by standing nearby for 1.6s
+    if (nearDownTarget && this.mpClient) {
+      if (this.revivingTargetId !== nearDownTarget.id) {
+        this.revivingTargetId = nearDownTarget.id;
+        this.revivingTimer = 0;
+      }
+      this.revivingTimer += dt;
+      this.localReviveProgress = Math.min(1, this.revivingTimer / 1.6);
+      if (this.revivingTimer >= 1.6) {
+        this.mpClient.send({
+          type: 'player:revive',
+          payload: { targetId: nearDownTarget.id },
+        });
+        this.spawnFloatingText(nearDownTarget.x, nearDownTarget.y - 26, 'REVIVED!', '#76ff3a');
+        this.revivingTargetId = null;
+        this.revivingTimer = 0;
+        this.localReviveProgress = 0;
+      }
+    } else {
+      this.revivingTargetId = null;
+      this.revivingTimer = 0;
+      this.localReviveProgress = 0;
+    }
+  }
+
+  private syncCoopNetwork(dt: number): void {
+    if (!this.mpClient || !this.mpRoom) return;
+
+    this.netInputTimer += dt;
+    if (this.netInputTimer >= 0.05) {
+      this.netInputTimer = 0;
+      const stats = this.getCurrentPlayerStats();
+      const activeW = this.weaponSlots[this.activeSlot]!;
+      const speedMag = Math.hypot(this.playerVx, this.playerVy);
+      const animState: PlayerAnimState = this.playerDowned
+        ? 'death'
+        : this.dashTimer > 0
+          ? 'dash'
+          : this.specialAnimTimer > 0
+            ? 'special'
+            : this.hurtAnimTimer > 0
+              ? 'hurt'
+              : this.shootAnimTimer > 0
+                ? 'shoot'
+                : activeW.reloading
+                  ? 'reload'
+                  : speedMag > 215
+                    ? 'run'
+                    : speedMag > 24
+                      ? 'walk'
+                      : 'idle';
+
+      this.mpClient.send({
+        type: 'player:input',
+        x: Math.round(this.playerX * 10) / 10,
+        y: Math.round(this.playerY * 10) / 10,
+        vx: Math.round(this.playerVx),
+        vy: Math.round(this.playerVy),
+        aimAngle: Math.round(this.playerAimAngle * 1000) / 1000,
+        animState,
+        weaponId: activeW.defId,
+        hp: Math.round(this.playerHp),
+        maxHp: stats.maxHp,
+        shield: Math.round(this.playerShield),
+        down: this.playerDowned,
+        kills: this.kills,
+        level: this.level,
+        reviveProgress: this.localReviveProgress,
+      });
+    }
+
+    if (this.isCoopHost()) {
+      // Check squad wipe (if local is down and no remote alive)
+      if (this.playerDowned && this.getAliveRemotePlayerCount() === 0 && !this.isEnding) {
+        this.triggerRunEnd(false);
+      }
+
+      this.netSnapshotTimer += dt;
+      if (this.netSnapshotTimer >= 0.055) {
+        this.netSnapshotTimer = 0;
+        const activeEnemies = this.enemies
+          .filter((e) => e.active && e.koTimer <= 0)
+          .slice(0, 34)
+          .map((e) => ({
+            uid: e.uid,
+            defId: e.defId,
+            x: Math.round(e.x),
+            y: Math.round(e.y),
+            vx: Math.round(e.vx),
+            vy: Math.round(e.vy),
+            hp: Math.round(e.hp),
+            maxHp: e.maxHp,
+            shieldHp: Math.round(e.shieldHp),
+            maxShieldHp: e.maxShieldHp,
+            facingLeft: e.facingLeft,
+            isWindingUp: e.isWindingUp,
+            windupRatio: e.isWindingUp ? Math.max(0, 1 - e.windupTimer / Math.max(0.05, e.windupDuration)) : 0,
+            rallyTimer: e.rallyTimer > 0 ? 1 : 0,
+            slowTimer: e.slowTimer > 0 ? 1 : 0,
+            slowKind: e.slowKind,
+            attackAnim: e.attackAnimTimer > 0,
+            hurtAnim: e.hurtAnimTimer > 0,
+          }));
+
+        const pickups: NetPickupState[] = this.pickups
+          .filter((pk) => pk.active)
+          .slice(0, 48)
+          .map((pk) => ({
+            id: pk.uid,
+            kind: pk.kind,
+            x: Math.round(pk.x),
+            y: Math.round(pk.y),
+            value: pk.value,
+            weaponId: pk.weaponId,
+            rarity: pk.rarity,
+          }));
+
+        const payload: WorldSnapshotPayload = {
+          wave: this.wave,
+          regionId: this.regionId,
+          enemiesRemaining: activeEnemies.length + this.waveEnemiesToSpawn + (this.boss.active ? 1 : 0),
+          portalActive: this.portalActive,
+          score: this.score,
+          scrapEarned: this.scrapEarned,
+          kills: this.kills,
+          xp: Math.round(this.xp),
+          xpToNext: this.xpToNext,
+          level: this.level,
+          elapsedSeconds: Math.round(this.elapsedSeconds * 10) / 10,
+          bannerText: this.bannerText,
+          enemies: activeEnemies,
+          boss: this.boss.active
+            ? {
+                defId: this.boss.defId,
+                x: Math.round(this.boss.x),
+                y: Math.round(this.boss.y),
+                hp: Math.round(this.boss.hp),
+                maxHp: this.boss.maxHp,
+                phase: this.boss.phase,
+                pendingPattern: this.boss.pendingPattern,
+                targetX: Math.round(this.boss.targetX),
+                targetY: Math.round(this.boss.targetY),
+                facingLeft: this.playerX < this.boss.x,
+              }
+            : null,
+          pickups,
+        };
+
+        this.mpClient.send({ type: 'world:snapshot', payload });
+      }
+    }
+  }
+
+  private handleMultiplayerMessage(msg: ServerMessage): void {
+    switch (msg.type) {
+      case 'game:paused':
+        this.setPaused(msg.paused, true);
+        break;
+      case 'shot:fired': {
+        const p = msg.payload;
+        if (p.playerId === this.mpLocalId) break;
+        const def = WEAPONS[p.weaponId];
+        const tex = def.isFlame
+          ? 'proj_flame'
+          : def.isCryo
+            ? 'proj_cryo'
+            : def.isTesla
+              ? 'proj_tesla'
+              : def.isLaser
+                ? 'proj_laser'
+                : def.isRail
+                  ? 'proj_rail'
+                  : def.isExperimental
+                    ? 'proj_void'
+                    : def.isEnergy
+                      ? 'proj_energy'
+                      : def.explosiveRadius
+                        ? 'proj_rocket'
+                        : def.pellets > 1
+                          ? 'proj_shell'
+                          : 'proj_bullet';
+        for (let i = 0; i < def.pellets; i++) {
+          const ang = p.aimAngle + (Math.random() - 0.5) * 0.08 * def.pellets;
+          this.spawnProjectile({
+            fromPlayer: true,
+            x: p.x,
+            y: p.y,
+            vx: Math.cos(ang) * def.projectileSpeed,
+            vy: Math.sin(ang) * def.projectileSpeed,
+            damage: 0, // visual peer shot; authoritative owner processes hit claim
+            isCrit: false,
+            knockback: 0,
+            rangeLeft: def.range * 0.9,
+            piercingLeft: def.piercing ?? 0,
+            explosiveRadius: 0,
+            blastRatio: 0,
+            isToxic: false,
+            isFlame: Boolean(def.isFlame),
+            texture: tex,
+            angle: ang,
+          });
+        }
+        this.audio.playShot(p.weaponId);
+        break;
+      }
+      case 'special:used': {
+        const p = msg.payload;
+        if (p.playerId === this.mpLocalId) break;
+        this.spawnParticleBurst(p.x, p.y, 14, 0x7dd3fc, 150);
+        this.spawnFloatingText(p.x, p.y - 24, 'SPECIAL!', '#7dd3fc');
+        break;
+      }
+      case 'enemy:hit': {
+        if (!this.isCoopHost()) break;
+        const h = msg.payload;
+        if (h.enemyUid === -1) {
+          this.damageBoss(h.damage, h.isCrit);
+        } else {
+          const target = this.enemies.find((e) => e.active && e.koTimer <= 0 && e.uid === h.enemyUid);
+          if (target) {
+            this.damageEnemy(
+              target,
+              h.damage,
+              h.isCrit,
+              h.kbX,
+              h.kbY,
+              h.isToxic || h.isCryo,
+              h.isCryo ? 'cryo' : 'toxic',
+            );
+          }
+        }
+        break;
+      }
+      case 'prop:hit': {
+        if (!this.isCoopHost()) break;
+        const prop = this.props.find(
+          (pr) => pr.alive && Math.hypot(pr.x - msg.payload.x, pr.y - msg.payload.y) < 32,
+        );
+        if (prop) {
+          this.damageProp(prop, msg.payload.damage);
+        }
+        break;
+      }
+      case 'pickup:collect': {
+        if (!this.isCoopHost()) break;
+        const pk = this.pickups.find((p) => p.active && p.uid === msg.payload.pickupId);
+        if (pk) {
+          this.collectPickup(pk);
+        }
+        break;
+      }
+      case 'player:revive': {
+        if (msg.payload.targetId === this.mpLocalId && this.playerDowned) {
+          const stats = this.getCurrentPlayerStats();
+          this.playerDowned = false;
+          this.playerHp = Math.max(1, Math.round(stats.maxHp * 0.45));
+          this.invulnTimer = 1.6;
+          this.audio.playLevelUp();
+          this.spawnFloatingText(this.playerX, this.playerY - 26, 'REVIVED!', '#76ff3a');
+          this.pushHudSnapshot();
+        }
+        break;
+      }
+      case 'wave:advance': {
+        this.coopWaitingMutation = false;
+        this.pushHudSnapshot();
+        break;
+      }
+      case 'world:snapshot': {
+        if (!this.isCoopGuest()) break;
+        this.applyGuestWorldSnapshot(msg.payload);
+        break;
+      }
+      case 'run:ended': {
+        if (this.isCoopGuest()) {
+          this.score = msg.score;
+          this.wave = msg.wave;
+          this.kills = msg.kills;
+          this.scrapEarned = msg.scrapEarned;
+          this.triggerRunEnd(msg.victory, true);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private applyGuestWorldSnapshot(snap: WorldSnapshotPayload): void {
+    if (snap.wave !== this.wave) {
+      this.startWave(snap.wave);
+    }
+    this.score = snap.score;
+    this.scrapEarned = snap.scrapEarned;
+    this.kills = snap.kills;
+    this.guestEnemiesRemaining = snap.enemiesRemaining;
+    this.portalActive = snap.portalActive;
+    this.portalSprite.setVisible(snap.portalActive);
+    this.portalLight.setVisible(snap.portalActive);
+    if (snap.bannerText && snap.bannerText !== this.bannerText) {
+      this.showBanner(snap.bannerText, 1.8);
+    }
+
+    // Sync shared squad XP & mutation charge notifications
+    if (snap.level > this.level) {
+      const gained = snap.level - this.level;
+      this.pendingMutations += gained;
+      this.level = snap.level;
+      this.xp = snap.xp;
+      this.xpToNext = snap.xpToNext;
+      this.audio.playLevelUp();
+      this.spawnFloatingText(this.playerX, this.playerY - 26, 'MUTATION READY!', '#76ff3a');
+      this.showBanner(`MUTATION CHARGE READY (${this.pendingMutations}) — CLEAR WAVE TO EVOLVE`, 2.0);
+    } else {
+      this.xp = snap.xp;
+      this.xpToNext = snap.xpToNext;
+    }
+
+    // Sync active enemies
+    const incomingUids = new Set(snap.enemies.map((ne) => ne.uid));
+    for (const e of this.enemies) {
+      if (e.active && !incomingUids.has(e.uid)) {
+        e.active = false;
+        e.sprite.setVisible(false);
+        e.shadow.setVisible(false);
+        e.telegraphGfx.setVisible(false);
+        e.hpBarGfx.setVisible(false);
+      }
+    }
+    for (const ne of snap.enemies) {
+      let e = this.enemies.find((slot) => slot.active && slot.uid === ne.uid);
+      if (!e) {
+        e = this.enemies.find((slot) => !slot.active);
+        if (!e) continue;
+        e.uid = ne.uid;
+        e.active = true;
+        e.defId = ne.defId;
+        e.x = ne.x;
+        e.y = ne.y;
+        e.radius = ENEMIES[ne.defId].radius;
+        e.sprite.setTexture(`sheet_enemy_${ne.defId}`, 0).setVisible(true).setAlpha(1);
+        e.shadow.setVisible(true);
+      }
+      e.defId = ne.defId;
+      e.chargeTargetX = ne.x;
+      e.chargeTargetY = ne.y;
+      e.vx = ne.vx;
+      e.vy = ne.vy;
+      e.hp = ne.hp;
+      e.maxHp = ne.maxHp;
+      e.shieldHp = ne.shieldHp;
+      e.maxShieldHp = ne.maxShieldHp;
+      e.facingLeft = ne.facingLeft;
+      e.isWindingUp = ne.isWindingUp;
+      e.rallyTimer = ne.rallyTimer;
+      e.slowTimer = ne.slowTimer;
+      e.slowKind = ne.slowKind;
+      e.attackAnimTimer = ne.attackAnim ? 0.15 : 0;
+      e.hurtAnimTimer = ne.hurtAnim ? 0.1 : 0;
+      const anim = ne.isWindingUp
+        ? `anim_enemy_${ne.defId}_windup`
+        : ne.attackAnim
+          ? `anim_enemy_${ne.defId}_attack`
+          : ne.hurtAnim
+            ? `anim_enemy_${ne.defId}_hurt`
+            : `anim_enemy_${ne.defId}_move`;
+      this.playEnemyAnim(e, anim, ne.facingLeft);
+      this.drawEnemyStatusOverlays(e, ENEMIES[ne.defId]);
+    }
+
+    // Check guest end-of-wave mutation modal when host clears wave
+    if (
+      snap.enemies.length === 0 &&
+      !snap.boss &&
+      !this.endOfWaveMutationResolved &&
+      this.pendingMutations > 0
+    ) {
+      if (!this.presentNextPendingMutation()) {
+        this.endOfWaveMutationResolved = true;
+      }
+    }
+
+    // Sync Boss
+    if (snap.boss) {
+      this.boss.active = true;
+      this.boss.defId = snap.boss.defId;
+      this.boss.targetX = snap.boss.x;
+      this.boss.targetY = snap.boss.y;
+      this.boss.hp = snap.boss.hp;
+      this.boss.maxHp = snap.boss.maxHp;
+      this.boss.phase = snap.boss.phase;
+      this.boss.radius = BOSSES[snap.boss.defId].radius;
+      this.boss.sprite
+        .setTexture(`sheet_boss_${snap.boss.defId}`, 0)
+        .setPosition(snap.boss.x, snap.boss.y)
+        .setFlipX(snap.boss.facingLeft)
+        .setVisible(true);
+      this.boss.shadow.setPosition(snap.boss.x, snap.boss.y + this.boss.radius * 0.75).setVisible(true);
+    } else if (this.boss.active) {
+      this.boss.active = false;
+      this.boss.sprite.setVisible(false);
+      this.boss.shadow.setVisible(false);
+      this.boss.telegraphGfx.setVisible(false);
+    }
+
+    // Sync Pickups
+    const incomingPk = new Set(snap.pickups.map((p) => p.id));
+    for (const pk of this.pickups) {
+      if (pk.active && !incomingPk.has(pk.uid)) {
+        pk.active = false;
+        pk.sprite.setVisible(false);
+        pk.shadow.setVisible(false);
+        pk.glow.setVisible(false);
+        pk.label?.destroy();
+        pk.label = undefined;
+      }
+    }
+    for (const np of snap.pickups) {
+      let pk = this.pickups.find((slot) => slot.active && slot.uid === np.id);
+      if (!pk) {
+        pk = this.pickups.find((slot) => !slot.active);
+        if (!pk) continue;
+        pk.uid = np.id;
+        this.spawnPickup(np.kind, np.x, np.y, np.value, np.weaponId, np.rarity);
+        pk.uid = np.id;
+      } else {
+        pk.x = np.x;
+        pk.y = np.y;
+      }
+    }
+  }
+
+  private interpolateGuestEntities(dt: number): void {
+    const alpha = Math.min(1, dt * 16);
+    for (const e of this.enemies) {
+      if (!e.active) continue;
+      e.x += (e.chargeTargetX - e.x) * alpha;
+      e.y += (e.chargeTargetY - e.y) * alpha;
+      e.sprite.setPosition(e.x, e.y);
+      e.shadow.setPosition(e.x, e.y + e.radius * 0.72);
+      this.drawEnemyStatusOverlays(e, ENEMIES[e.defId]);
+    }
+
+    const stats = this.getCurrentPlayerStats();
+    for (const pk of this.pickups) {
+      if (!pk.active) continue;
+      const dist = Math.hypot(this.playerX - pk.x, this.playerY - pk.y);
+      const bob = Math.sin(this.elapsedSeconds * 4.6 + pk.bobPhase) * 2.4;
+      pk.sprite.setPosition(pk.x, pk.y + bob);
+      pk.shadow.setPosition(pk.x, pk.y + 8);
+      pk.glow.setPosition(pk.x, pk.y + bob);
+      if (pk.label) pk.label.setPosition(pk.x, pk.y - 18 + bob);
+      if (dist <= Math.min(34, stats.magnetRadius * 0.35) && !this.playerDowned && this.mpClient) {
+        this.mpClient.send({ type: 'pickup:collect', payload: { pickupId: pk.uid } });
+        this.audio.playPickup();
+        pk.active = false;
+        pk.sprite.setVisible(false);
+        pk.shadow.setVisible(false);
+        pk.glow.setVisible(false);
+        pk.label?.destroy();
+        pk.label = undefined;
+      }
+    }
   }
 }

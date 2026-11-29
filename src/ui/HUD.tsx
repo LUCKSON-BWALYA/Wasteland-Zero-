@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { MUTATIONS } from '../game/data/mutations';
 import { RARITY_MULTIPLIERS } from '../game/data/weapons';
+import { renderCharacterPortraitDataUrl } from '../game/rendering/CharacterSprites';
 import { renderMutationArtworkDataUrl } from '../game/rendering/MutationSprites';
 import { renderWeaponPortraitDataUrl } from '../game/rendering/WeaponSprites';
 import type { HUDStateSnapshot, MutationId } from '../game/types';
@@ -64,6 +65,15 @@ export function HUD({
       ),
     [hud.mutations],
   );
+  const squadPortraits = useMemo(() => {
+    const map: Record<string, string> = {};
+    if (hud.coopSquad) {
+      for (const m of hud.coopSquad) {
+        map[m.id] = renderCharacterPortraitDataUrl(m.characterId, m.variantId, 2);
+      }
+    }
+    return map;
+  }, [hud.coopSquad]);
 
   return (
     <div className="fixed inset-0 pointer-events-none safe-area-pad z-20 flex flex-col justify-between p-3 sm:p-4">
@@ -171,9 +181,74 @@ export function HUD({
               })}
             </div>
           )}
+
+          {/* CO-OP SQUAD BAR */}
+          {hud.coopRoomCode && (
+            <div
+              data-testid="hud-coop-squad"
+              className="mt-1.5 pt-1.5 border-t border-white/10 space-y-1"
+            >
+              <div className="flex items-center justify-between text-[10px] font-mono-num">
+                <span className="text-[#7dd3fc] font-bold">
+                  ROOM {hud.coopRoomCode}
+                </span>
+                <span className="text-[#9ca8a3]">
+                  {hud.coopIsHost ? 'HOST' : 'SQUAD'}
+                </span>
+              </div>
+              {hud.coopSquad && hud.coopSquad.length > 0 && (
+                <div className="space-y-1">
+                  {hud.coopSquad.map((mate) => {
+                    const matePct = Math.max(
+                      0,
+                      Math.min(100, (mate.hp / Math.max(1, mate.maxHp)) * 100),
+                    );
+                    return (
+                      <div key={mate.id} className="flex items-center gap-1.5 text-[10px]">
+                        <img
+                          src={squadPortraits[mate.id]}
+                          alt={mate.name}
+                          className="w-4 h-4 object-contain shrink-0"
+                          style={{ imageRendering: 'pixelated' }}
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate font-semibold text-[#e2e8f0]">
+                              {mate.name}
+                            </span>
+                            {mate.down ? (
+                              <span className="font-mono-num text-[9px] font-bold text-[#ef4444]">
+                                DOWN
+                              </span>
+                            ) : !mate.connected ? (
+                              <span className="font-mono-num text-[9px] text-[#9ca8a3]">
+                                OFFLINE
+                              </span>
+                            ) : (
+                              <span className="font-mono-num text-[9px] text-[#9ca8a3]">
+                                {mate.hp}
+                              </span>
+                            )}
+                          </div>
+                          <div className="h-1 w-full bg-[#090b0c] rounded-xs overflow-hidden">
+                            <div
+                              className={`h-full ${
+                                mate.down ? 'bg-[#ef4444]' : 'bg-[#38bdf8]'
+                              }`}
+                              style={{ width: `${mate.down ? 100 : matePct}%` }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Top-Center: Boss Bar or Wave/Sector Banner (drops just below corners on tight screens) */}
+        {/* Top-Center: Boss Bar, Wave/Sector Banner & Downed/Revive Prompts */}
         <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-16 md:static md:translate-x-0 flex-1 w-[min(90vw,420px)] md:max-w-md mx-auto flex flex-col items-center gap-1.5">
           {hud.boss && (
             <div className="w-full bg-[rgba(14,18,20,0.92)] border border-[#ef4444]/40 rounded-md px-3 py-1.5 sm:py-2">
@@ -197,6 +272,36 @@ export function HUD({
                     width: `${Math.max(0, (hud.boss.hp / Math.max(1, hud.boss.maxHp)) * 100)}%`,
                     backgroundColor: hud.boss.accentColor,
                   }}
+                />
+              </div>
+            </div>
+          )}
+
+          {hud.downed && (
+            <div className="w-full bg-[#2b0d11]/92 border border-[#ef4444]/70 px-3.5 py-2 rounded-md text-center space-y-1">
+              <div className="font-display text-xs sm:text-sm font-bold tracking-wider text-[#fecaca]">
+                DOWNED — CRAWL TO A SQUADMATE FOR REVIVE
+              </div>
+              {(hud.reviveProgress ?? 0) > 0 && (
+                <div className="h-1.5 w-full bg-[#090b0c] rounded-xs overflow-hidden">
+                  <div
+                    className="h-full bg-[#76ff3a]"
+                    style={{ width: `${Math.min(100, (hud.reviveProgress ?? 0) * 100)}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {!hud.downed && (hud.reviveProgress ?? 0) > 0 && (
+            <div className="w-64 bg-[rgba(14,18,20,0.92)] border border-[#76ff3a]/60 px-3 py-1.5 rounded-md text-center space-y-1">
+              <div className="font-mono-num text-[11px] font-bold text-[#76ff3a]">
+                REVIVING SQUADMATE... {Math.round((hud.reviveProgress ?? 0) * 100)}%
+              </div>
+              <div className="h-1.5 w-full bg-[#090b0c] rounded-xs overflow-hidden">
+                <div
+                  className="h-full bg-[#76ff3a]"
+                  style={{ width: `${Math.min(100, (hud.reviveProgress ?? 0) * 100)}%` }}
                 />
               </div>
             </div>

@@ -2,10 +2,18 @@ import Phaser from 'phaser';
 import { createPixelSpriteSheet, drawPixelGrid, type PaletteMap } from './PixelDraw';
 
 /**
- * 8-frame Enemy & Boss sprite sheet layout:
- *  0..2 : move / idle (3-frame animated cycle)
- *  3..4 : attack / windup (2-frame glowing charge)
- *  5..7 : death (3-frame crumble / splatter)
+ * 12-frame Enemy sprite sheet layout:
+ *  0..2  : move (3-frame locomotion cycle)
+ *  3..4  : windup (2-frame glowing telegraph charge)
+ *  5..6  : attack (2-frame active strike / lunge / spit pose)
+ *  7     : hurt (1-frame flinch / recoil crouch)
+ *  8..10 : death (3-frame crumble / splatter)
+ *  11    : idle / guard (alert stance)
+ *
+ * 8-frame Boss sprite sheet layout:
+ *  0..2 : move / idle
+ *  3..4 : windup
+ *  5..7 : death
  */
 
 interface EnemySheetDef {
@@ -23,6 +31,7 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
     scale: 2,
     palette: { o: '#090b0c', G: '#84cc16', l: '#bef264', r: '#ef4444', w: '#ffffff', d: '#3f6212' },
     frames: [
+      // 0..2 move
       [
         '...oooooo...',
         '..oGllllGoo.',
@@ -50,6 +59,7 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '..oGo..oGo..',
         '.oo......oo.',
       ],
+      // 3..4 windup
       [
         '...oooooo...',
         '..oGllllGoo.',
@@ -68,6 +78,36 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '.oGo....oGo.',
         'oo........oo',
       ],
+      // 5..6 attack lunge
+      [
+        '.oooooooooo.',
+        'oGrrrrrrrrGo',
+        'oGlwwGGwwlGo',
+        'oGGGGGGGGGG.',
+        '.ooGddddGoo.',
+        'oo........oo',
+        '............',
+      ],
+      [
+        '..oooooooo..',
+        '.oGrrrrrrGo.',
+        'oGlrrGGrrlGo',
+        '.oGGGGGGGGoo',
+        '..oGddddGoo.',
+        '.oo......oo.',
+        '............',
+      ],
+      // 7 hurt flinch
+      [
+        '............',
+        '...oooooo...',
+        '..oGddddGoo.',
+        '.oGwwGGwwGo.',
+        '.oGddddddGo.',
+        '..oo.oo.oo..',
+        '............',
+      ],
+      // 8..10 death
       [
         '............',
         '...oooooo...',
@@ -95,6 +135,16 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '............',
         '............',
       ],
+      // 11 idle
+      [
+        '............',
+        '...oooooo...',
+        '..oGllllGoo.',
+        '.oGrrGGrrGo.',
+        '..oGddddGoo.',
+        '..oGo..oGo..',
+        '..oo....oo..',
+      ],
     ],
   },
   {
@@ -103,6 +153,7 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
     scale: 2,
     palette: { o: '#090b0c', G: '#22c55e', y: '#bef264', w: '#ffffff', d: '#14532d' },
     frames: [
+      // 0..2 move
       [
         '....ooooo...',
         '...oGGGGGo..',
@@ -133,6 +184,7 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '...oGo.oGo..',
         '...oo...oo..',
       ],
+      // 3..4 windup
       [
         '....ooooo...',
         '...oGGGGGo..',
@@ -153,6 +205,39 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '..oGGo.oGGo.',
         '..ooo...ooo.',
       ],
+      // 5..6 attack spit
+      [
+        '...ooooooo..',
+        '..oGGGGGGGo.',
+        '.oGywwyywyGo',
+        '.oGyoooooyGo',
+        '..oGyyyyGGo.',
+        '...oGdddGo..',
+        '.oGGo...oGGo',
+        '.ooo.....ooo',
+      ],
+      [
+        '....ooooo...',
+        '...oGGGGGo..',
+        '..oGyyyyyGo.',
+        '..oGyooyyGo.',
+        '..oGGGGGGGo.',
+        '...oGdddGo..',
+        '..oGGo.oGGo.',
+        '..ooo...ooo.',
+      ],
+      // 7 hurt
+      [
+        '............',
+        '....ooooo...',
+        '...oGdddGo..',
+        '..oGwwwwwGo.',
+        '..oGdddddGo.',
+        '...oGdddGo..',
+        '..oo....oo..',
+        '............',
+      ],
+      // 8..10 death
       [
         '............',
         '....ooooo...',
@@ -183,6 +268,17 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '............',
         '............',
       ],
+      // 11 idle
+      [
+        '....ooooo...',
+        '...oGGGGGo..',
+        '..oGyyyyyGo.',
+        '..oGyyooyGo.',
+        '...oGGGGGo..',
+        '...oGdddGo..',
+        '...oGo.oGo..',
+        '...oo...oo..',
+      ],
     ],
   },
   {
@@ -191,6 +287,7 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
     scale: 2,
     palette: { o: '#090b0c', B: '#c2410c', r: '#fef08a', w: '#ffffff', S: '#7c2d12' },
     frames: [
+      // 0..2 move
       [
         '...oooooooooo...',
         '..oBBBBBBBBBBoo.',
@@ -230,6 +327,7 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '.oBBB......BBBo.',
         '.oooo......oooo.',
       ],
+      // 3..4 windup
       [
         '..oooooooooooo..',
         '.oBBBBBBBBBBBBo.',
@@ -256,6 +354,48 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '..oooo....oooo..',
         '................',
       ],
+      // 5..6 attack slam
+      [
+        '................',
+        '.oooooooooooooo.',
+        'oBrrrrrrrrrrrrBo',
+        'oBrrBBBBBBBBrrBo',
+        'oBBBBBBBBBBBBBBo',
+        'oBBSSSSSSSSSSBB.',
+        'oBBSSSSSSSSSSBB.',
+        'ooBBBBBBBBBBBBoo',
+        '.oBBBB....BBBBo.',
+        '.ooooo....ooooo.',
+        '................',
+      ],
+      [
+        '...oooooooooo...',
+        '..oBBBBBBBBBBoo.',
+        '.oBrrrrrrrrrrBBo',
+        '.oBrrBBBBBBrrBBo',
+        'oBBBBBBBBBBBBBB.',
+        'oBBSSSSSSSSSSBB.',
+        '.ooBBBBBBBBBBoo.',
+        '..oBBB....BBBo..',
+        '..oooo....oooo..',
+        '................',
+        '................',
+      ],
+      // 7 hurt
+      [
+        '................',
+        '...oooooooooo...',
+        '..oBSSSSSSSSBoo.',
+        '.oBwwBBBBBBwwBo.',
+        '.oBBBBBBBBBBBBo.',
+        '.oBSSSSSSSSSSBo.',
+        '..ooBBBBBBBBoo..',
+        '...oBB....BBo...',
+        '...ooo....ooo...',
+        '................',
+        '................',
+      ],
+      // 8..10 death
       [
         '................',
         '...oooooooooo...',
@@ -295,6 +435,20 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '................',
         '................',
       ],
+      // 11 idle
+      [
+        '...oooooooooo...',
+        '..oBBBBBBBBBBoo.',
+        '.oBrrrrrrrrrrBBo',
+        '.oBrrBBBBBBrrBBo',
+        '.oBBBBBBBBBBBBBo',
+        '.oBSSSSSSSSSSBo.',
+        '.oBSSSSSSSSSSBo.',
+        '..ooBBBBBBBBoo..',
+        '..oBBB....BBBo..',
+        '..oooo....oooo..',
+        '................',
+      ],
     ],
   },
   {
@@ -303,6 +457,7 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
     scale: 2,
     palette: { o: '#090b0c', M: '#eab308', a: '#ef4444', w: '#ffffff', B: '#44403c', m: '#94a3b8' },
     frames: [
+      // 0..2 move
       [
         '...oooooo...',
         '..oMMMMMMo..',
@@ -333,6 +488,7 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '.oBB....BBo.',
         '.ooo....ooo.',
       ],
+      // 3..4 windup
       [
         '...oooooo...',
         '..oMMMMMMo..',
@@ -353,6 +509,39 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '..oBB..BBo..',
         '..ooo..ooo..',
       ],
+      // 5..6 attack shot/dash
+      [
+        '..oooooooo..',
+        '.oMMMMMMMMo.',
+        'oMaaMMMMaaMo',
+        '.oMMMMMMMMo.',
+        'ooBBwwwwBBoo',
+        'oBBBmmmmBBBo',
+        '.oBB....BBo.',
+        '.ooo....ooo.',
+      ],
+      [
+        '...oooooo...',
+        '..oMMMMMMo..',
+        '.oMaaMMaaMo.',
+        '.oMMMMMMMMo.',
+        '..oBBBBBBoo.',
+        '.oBBwwwwBBo.',
+        '..oBB..BBo..',
+        '..ooo..ooo.',
+      ],
+      // 7 hurt
+      [
+        '............',
+        '...oooooo...',
+        '..oBBBBBBoo.',
+        '.oMwwMMwwMo.',
+        '..oBBBBBBoo.',
+        '.oBBmmmmBBo.',
+        '..oo....oo..',
+        '............',
+      ],
+      // 8..10 death
       [
         '............',
         '...oooooo...',
@@ -383,6 +572,17 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '............',
         '............',
       ],
+      // 11 idle
+      [
+        '...oooooo...',
+        '..oMMMMMMo..',
+        '.oMaaMMaaMo.',
+        '.oMMMMMMMMo.',
+        '..oBBBBBBoo.',
+        '..oBmmmmBo..',
+        '..oBB..BBo..',
+        '..ooo..ooo..',
+      ],
     ],
   },
   {
@@ -391,6 +591,7 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
     scale: 2,
     palette: { o: '#090b0c', M: '#94a3b8', B: '#334155', c: '#38bdf8', r: '#ef4444', w: '#ffffff' },
     frames: [
+      // 0..2 move
       [
         '.oo......oo.',
         'oMMooooooMMo',
@@ -421,6 +622,7 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         'oMMooooooMMo',
         '.oo......oo.',
       ],
+      // 3..4 windup
       [
         '.oo......oo.',
         'oMMooooooMMo',
@@ -441,6 +643,39 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '.oo......oo.',
         '............',
       ],
+      // 5..6 attack pulse
+      [
+        'oMM......MMo',
+        'oMMBBBBBBMMo',
+        '.oBccccccBo.',
+        '.oBcwwwwcBo.',
+        '.oBccccccBo.',
+        'oMMBBBBBBMMo',
+        '.oo......oo.',
+        '............',
+      ],
+      [
+        '.oo......oo.',
+        'oMMooooooMMo',
+        '.ooBBBBBBoo.',
+        '..oBccccBo..',
+        '..oBcrwrco..',
+        '..oBBBBBBoo.',
+        'oMMooooooMMo',
+        '.oo......oo.',
+      ],
+      // 7 hurt
+      [
+        '............',
+        '.oo......oo.',
+        '.ooBBBBBBoo.',
+        '..oBrrrrBo..',
+        '..oBrwwrBo..',
+        '.ooBBBBBBoo.',
+        '.oo......oo.',
+        '............',
+      ],
+      // 8..10 death
       [
         '............',
         '.oo......oo.',
@@ -471,6 +706,17 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '............',
         '............',
       ],
+      // 11 idle
+      [
+        '.oo......oo.',
+        '.ooBBBBBBoo.',
+        '..oBccccBo..',
+        '..oBcrrrco..',
+        '..oBBBBBBoo.',
+        '.oo......oo.',
+        '............',
+        '............',
+      ],
     ],
   },
   {
@@ -479,6 +725,7 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
     scale: 2,
     palette: { o: '#090b0c', R: '#dc2626', Y: '#fef08a', w: '#ffffff', d: '#7f1d1d' },
     frames: [
+      // 0..2 move
       [
         '...oooooo...',
         '..oRRRRRRo..',
@@ -509,6 +756,7 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '..oRRRRRRo..',
         '.oR..oo..Ro.',
       ],
+      // 3..4 windup
       [
         '..oooooooo..',
         '.oRRRRRRRRo.',
@@ -529,6 +777,39 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '..oR....Ro..',
         '............',
       ],
+      // 5..6 attack burst swell
+      [
+        'oooooooooooo',
+        'oYYYYYYYYYYo',
+        'oYwwwwwwwwYo',
+        'oYwRRRRRRwYo',
+        'oYwwwwwwwwYo',
+        'oYYYYYYYYYYo',
+        '.ooRRRRRRoo.',
+        '............',
+      ],
+      [
+        '.oooooooooo.',
+        'oRRRRRRRRRRo',
+        'oRoYYYYYYoRo',
+        'oRoYwwwwYoRo',
+        'oRoYYYYYYoRo',
+        'oRRRRRRRRRRo',
+        '..oo....oo..',
+        '............',
+      ],
+      // 7 hurt
+      [
+        '............',
+        '..oooooooo..',
+        '.oRddddddRo.',
+        '.oRdwwwwdRo.',
+        '.oRddddddRo.',
+        '..oo....oo..',
+        '............',
+        '............',
+      ],
+      // 8..10 death
       [
         '............',
         '..oooooooo..',
@@ -559,6 +840,17 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '............',
         '............',
       ],
+      // 11 idle
+      [
+        '...oooooo...',
+        '..oRRRRRRo..',
+        '.oRooooooRo.',
+        '.oRoYYYYoRo.',
+        '.oRoYYYYoRo.',
+        '.oRooooooRo.',
+        '..oRRRRRRo..',
+        '..oo....oo..',
+      ],
     ],
   },
   {
@@ -567,6 +859,7 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
     scale: 2,
     palette: { o: '#090b0c', P: '#9333ea', y: '#facc15', w: '#ffffff', d: '#3b0764' },
     frames: [
+      // 0..2 move
       [
         '..oooooooooo..',
         '.oPPPPPPPPPPo.',
@@ -600,6 +893,7 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '.oPP......PPo.',
         '.ooo......ooo.',
       ],
+      // 3..4 windup
       [
         '..oooooooooo..',
         '.oPPPPPPPPPPo.',
@@ -622,6 +916,42 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '..oPP....PPo..',
         '..ooo....ooo..',
       ],
+      // 5..6 attack volley/rally
+      [
+        '.oooooooooooo.',
+        'oPPyyyyyyyyPPo',
+        'oPPwwPPPPwwPPo',
+        'oPPPPwwwwPPPPo',
+        'oPPddddddddPPo',
+        '.ooPPPPPPPPoo.',
+        '..oPP....PPo..',
+        '..ooo....ooo..',
+        '..............',
+      ],
+      [
+        '..oooooooooo..',
+        '.oPPPPPPPPPPo.',
+        'oPPyyPPPPyyPPo',
+        'oPPyyyyyyyyPPo',
+        '.oPddddddddPo.',
+        'oPPddddddddPPo',
+        '.ooPP....PPoo.',
+        '..oPP....PPo..',
+        '..ooo....ooo..',
+      ],
+      // 7 hurt
+      [
+        '..............',
+        '..oooooooooo..',
+        '.oPddddddddPo.',
+        'oPPwwPPPPwwPPo',
+        '.oPddddddddPo.',
+        '.ooPP....PPoo.',
+        '..ooo....ooo..',
+        '..............',
+        '..............',
+      ],
+      // 8..10 death
       [
         '..............',
         '..oooooooooo..',
@@ -654,6 +984,18 @@ const ENEMY_SHEETS: EnemySheetDef[] = [
         '..............',
         '..............',
         '..............',
+      ],
+      // 11 idle / guard
+      [
+        '..oooooooooo..',
+        '.oPPPPPPPPPPo.',
+        'oPPyyPPPPyyPPo',
+        'oPPPPPPPPPPPPo',
+        'oPPddddddddPPo',
+        'oPPddddddddPPo',
+        '.ooPP....PPoo.',
+        '..oPP....PPo..',
+        '..ooo....ooo..',
       ],
     ],
   },

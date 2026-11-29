@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CHARACTERS, getDefaultVariantId, getVariantById } from './game/data/characters';
 import { GameController } from './game/GameController';
+import type { MultiplayerClientState } from './game/net/MultiplayerClient';
 import { renderCharacterPortraitDataUrl } from './game/rendering/CharacterSprites';
 import type {
   CharacterId,
@@ -16,10 +17,12 @@ import type {
   SaveData,
   WeaponId,
 } from './game/types';
+import { normalizeRoomCode } from './shared/multiplayerProtocol';
 import { HUD } from './ui/HUD';
 import { MetaModal } from './ui/MetaScreens';
 import { MobileControls } from './ui/MobileControls';
 import { MutationModal, PauseModal, RunEndModal } from './ui/Modals';
+import { MultiplayerModal } from './ui/MultiplayerModal';
 import { TitleEmblem } from './ui/TitleEmblem';
 
 const INITIAL_HUD: HUDStateSnapshot = {
@@ -97,6 +100,15 @@ export default function App() {
   const [runSummary, setRunSummary] = useState<RunSummary | null>(null);
   const [saveData, setSaveData] = useState<SaveData | null>(null);
   const [isTouchEnv, setIsTouchEnv] = useState(false);
+  const [mpState, setMpState] = useState<MultiplayerClientState>({
+    phase: 'disconnected',
+    serverEndpoint: '',
+    playerId: null,
+    room: null,
+    error: null,
+  });
+  const [inviteRoomCode, setInviteRoomCode] = useState<string>('');
+  const [inviteServerEndpoint, setInviteServerEndpoint] = useState<string>('');
 
   const screenRef = useRef<GameScreenState>('title');
   screenRef.current = screen;
@@ -128,27 +140,49 @@ export default function App() {
     return () => window.removeEventListener('resize', checkTouch);
   }, []);
 
+  const launchSceneRun = useCallback(
+    (modeOverride?: GameMode, useCoop = false) => {
+      const ctrl = controllerRef.current;
+      if (!ctrl) return;
+      const data = ctrl.saveSys.getData();
+      setMenuModal('none');
+      setSettingsOpenInPause(false);
+      setRunSummary(null);
+      setMutationChoices([]);
+      setScreen('playing');
+      syncBodyDataset('playing');
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      ctrl.startNewRun(
+        modeOverride ?? data.selectedMode,
+        data.selectedCharacter,
+        ctrl.saveSys.getSelectedVariantId(data.selectedCharacter),
+        useCoop,
+      );
+      const canvas = mountRef.current?.querySelector('canvas');
+      canvas?.focus();
+    },
+    [syncBodyDataset],
+  );
+
   const handleStartRun = useCallback(() => {
     const ctrl = controllerRef.current;
     if (!ctrl) return;
-    const data = ctrl.saveSys.getData();
-    setMenuModal('none');
-    setSettingsOpenInPause(false);
-    setRunSummary(null);
-    setMutationChoices([]);
-    setScreen('playing');
-    syncBodyDataset('playing');
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
+    if (ctrl.mpClient.isInActiveRoom()) {
+      if (ctrl.mpClient.isHost()) {
+        if (screenRef.current === 'title') {
+          ctrl.mpClient.send({ type: 'game:start' });
+        } else {
+          ctrl.mpClient.send({ type: 'game:restart' });
+        }
+      } else if (screenRef.current === 'title') {
+        setMenuModal('multiplayer');
+      }
+      return;
     }
-    ctrl.startNewRun(
-      data.selectedMode,
-      data.selectedCharacter,
-      ctrl.saveSys.getSelectedVariantId(data.selectedCharacter),
-    );
-    const canvas = mountRef.current?.querySelector('canvas');
-    canvas?.focus();
-  }, [syncBodyDataset]);
+    launchSceneRun(undefined, false);
+  }, [launchSceneRun]);
 
   useEffect(() => {
     const ctrl = new GameController({
@@ -172,24 +206,51 @@ export default function App() {
     (window as unknown as { __wzController?: GameController }).__wzController = ctrl;
     setSaveData({ ...ctrl.saveSys.getData() });
 
+    const unsubMpState = ctrl.mpClient.subscribeState((next) => {
+      setMpState(next);
+    });
+    const unsubMpMsg = ctrl.mpClient.subscribeMessages((msg) => {
+      if (msg.type === 'game:started' || msg.type === 'game:restarted') {
+        launchSceneRun(msg.room.mode, true);
+      } else if (msg.type === 'game:paused') {
+        if (screenRef.current === 'playing' || screenRef.current === 'paused') {
+          if (msg.paused) {
+            ctrl.pauseGame();
+            setScreen('paused');
+          } else {
+            ctrl.resumeGame();
+            setScreen('playing');
+          }
+        }
+      }
+    });
+
     if (mountRef.current) {
       ctrl.mount(mountRef.current);
     }
 
     const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') {
+    const roomParam = normalizeRoomCode(params.get('room'));
+    const serverParam = (params.get('server') ?? '').trim();
+    if (roomParam.length === 4) {
+      setInviteRoomCode(roomParam);
+      if (serverParam) setInviteServerEndpoint(serverParam);
+      setMenuModal('multiplayer');
+    } else if (params.get('autostart') === '1') {
       // Wait 1 frame for BootScene texture generation
       window.setTimeout(() => {
-        handleStartRun();
+        launchSceneRun(undefined, false);
       }, 150);
     }
 
     return () => {
+      unsubMpMsg();
+      unsubMpState();
       delete (window as unknown as { __wzController?: GameController }).__wzController;
       ctrl.destroy();
       controllerRef.current = null;
     };
-  }, [handleStartRun]);
+  }, [launchSceneRun]);
 
   // Global keyboard shortcuts for Title, Mutation cards, Mute, and Pause Resume
   useEffect(() => {
@@ -252,16 +313,28 @@ export default function App() {
   };
 
   const handleSelectMode = (mode: GameMode) => {
-    if (!controllerRef.current) return;
-    controllerRef.current.audio.playUiClick();
-    controllerRef.current.saveSys.selectMode(mode);
+    const ctrl = controllerRef.current;
+    if (!ctrl) return;
+    ctrl.audio.playUiClick();
+    ctrl.saveSys.selectMode(mode);
+    if (ctrl.mpClient.isInActiveRoom() && ctrl.mpClient.isHost()) {
+      ctrl.mpClient.send({ type: 'player:update_profile', mode });
+    }
     refreshSave();
   };
 
   const handleSelectCharacter = (id: CharacterId) => {
-    if (!controllerRef.current) return;
-    controllerRef.current.audio.playUiClick();
-    controllerRef.current.saveSys.selectCharacter(id);
+    const ctrl = controllerRef.current;
+    if (!ctrl) return;
+    ctrl.audio.playUiClick();
+    ctrl.saveSys.selectCharacter(id);
+    if (ctrl.mpClient.isInActiveRoom()) {
+      ctrl.mpClient.send({
+        type: 'player:update_profile',
+        characterId: id,
+        variantId: ctrl.saveSys.getSelectedVariantId(id),
+      });
+    }
     refreshSave();
   };
 
@@ -273,9 +346,17 @@ export default function App() {
   };
 
   const handleSelectVariant = (charId: CharacterId, variantId: string) => {
-    if (!controllerRef.current) return;
-    controllerRef.current.audio.playUiClick();
-    controllerRef.current.saveSys.selectVariant(charId, variantId);
+    const ctrl = controllerRef.current;
+    if (!ctrl) return;
+    ctrl.audio.playUiClick();
+    ctrl.saveSys.selectVariant(charId, variantId);
+    if (ctrl.mpClient.isInActiveRoom() && ctrl.saveSys.getData().selectedCharacter === charId) {
+      ctrl.mpClient.send({
+        type: 'player:update_profile',
+        characterId: charId,
+        variantId,
+      });
+    }
     refreshSave();
   };
 
@@ -324,6 +405,9 @@ export default function App() {
   const handleExitToTitle = () => {
     const ctrl = controllerRef.current;
     if (!ctrl) return;
+    if (ctrl.mpClient.isInActiveRoom()) {
+      ctrl.mpClient.leaveRoom();
+    }
     setSettingsOpenInPause(false);
     setRunSummary(null);
     setMutationChoices([]);
@@ -416,14 +500,31 @@ export default function App() {
 
             {/* Primary & Secondary Actions */}
             <div className="space-y-3">
-              <div>
+              <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   data-start="true"
                   onClick={handleStartRun}
                   className="px-10 py-3.5 bg-[#76ff3a] hover:bg-[#8bff57] text-[#090b0c] font-display text-2xl font-extrabold tracking-wide rounded-md transition-colors cursor-pointer"
                 >
-                  PLAY
+                  {mpState.room ? 'DEPLOY SQUAD' : 'PLAY'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="open-coop-btn"
+                  onClick={() => {
+                    controllerRef.current?.audio.playUiClick();
+                    setMenuModal('multiplayer');
+                  }}
+                  className={`px-5 py-3.5 rounded-md font-display text-lg font-extrabold tracking-wide border transition-colors cursor-pointer ${
+                    mpState.room
+                      ? 'bg-[#0f2430] hover:bg-[#163445] border-[#38bdf8]/60 text-[#7dd3fc]'
+                      : 'bg-[#14191c]/95 hover:bg-[#1e262b] border-white/20 text-[#f4f7f5]'
+                  }`}
+                >
+                  {mpState.room
+                    ? `SQUAD · ${mpState.room.code} (${mpState.room.players.length}/4)`
+                    : 'CO-OP / WI-FI'}
                 </button>
               </div>
 
@@ -541,7 +642,7 @@ export default function App() {
       )}
 
       {/* MENU META MODAL */}
-      {screen === 'title' && menuModal !== 'none' && saveData && (
+      {screen === 'title' && menuModal !== 'none' && menuModal !== 'multiplayer' && saveData && (
         <MetaModal
           activeModal={menuModal}
           saveData={saveData}
@@ -555,6 +656,19 @@ export default function App() {
           onBuyUpgrade={handleBuyUpgrade}
           onUpdateSettings={handleUpdateSettings}
           onResetSave={handleResetSave}
+        />
+      )}
+
+      {/* MULTIPLAYER CO-OP & WI-FI PORTABILITY MODAL */}
+      {screen === 'title' && menuModal === 'multiplayer' && saveData && controllerRef.current && (
+        <MultiplayerModal
+          mpClient={controllerRef.current.mpClient}
+          mpState={mpState}
+          saveData={saveData}
+          initialRoomCode={inviteRoomCode}
+          initialServerEndpoint={inviteServerEndpoint}
+          onClose={() => setMenuModal('none')}
+          onSelectMode={handleSelectMode}
         />
       )}
 

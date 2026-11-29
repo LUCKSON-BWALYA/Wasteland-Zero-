@@ -44,12 +44,15 @@ export function registerAllAnimations(scene: Phaser.Scene): void {
     registerCharSheetAnims(scene, v.id, `sheet_variant_${v.id}`);
   }
 
-  // Enemy animations
+  // Enemy animations (12-frame layout)
   for (const id of Object.keys(ENEMIES) as EnemyId[]) {
     const sheet = `sheet_enemy_${id}`;
-    defineAnim(scene, `anim_enemy_${id}_move`, sheet, 0, 2, 7, -1);
-    defineAnim(scene, `anim_enemy_${id}_windup`, sheet, 3, 4, 9, -1);
-    defineAnim(scene, `anim_enemy_${id}_death`, sheet, 5, 7, 12, 0);
+    defineAnim(scene, `anim_enemy_${id}_idle`, sheet, 11, 11, 4, -1);
+    defineAnim(scene, `anim_enemy_${id}_move`, sheet, 0, 2, 8, -1);
+    defineAnim(scene, `anim_enemy_${id}_windup`, sheet, 3, 4, 10, -1);
+    defineAnim(scene, `anim_enemy_${id}_attack`, sheet, 5, 6, 14, 0);
+    defineAnim(scene, `anim_enemy_${id}_hurt`, sheet, 7, 7, 12, 0);
+    defineAnim(scene, `anim_enemy_${id}_death`, sheet, 8, 10, 12, 0);
   }
 
   // Boss animations

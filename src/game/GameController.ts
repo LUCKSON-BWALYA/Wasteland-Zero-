@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { InputManager } from './controls/InputManager';
+import { MultiplayerClient } from './net/MultiplayerClient';
 import { BootScene } from './scenes/BootScene';
 import { GameScene, type GameSceneCallbacks } from './scenes/GameScene';
 import { MenuBackgroundScene } from './scenes/MenuBackgroundScene';
@@ -11,6 +12,7 @@ export class GameController {
   public readonly inputMgr: InputManager;
   public readonly saveSys: SaveSystem;
   public readonly audio: AudioManager;
+  public readonly mpClient: MultiplayerClient;
   private game: Phaser.Game | null = null;
   private callbacks: GameSceneCallbacks;
 
@@ -19,6 +21,7 @@ export class GameController {
     this.inputMgr = new InputManager();
     this.saveSys = new SaveSystem();
     this.audio = new AudioManager();
+    this.mpClient = new MultiplayerClient();
 
     const settings = this.saveSys.getData().settings;
     this.applySettingsToRuntime(settings);
@@ -45,6 +48,7 @@ export class GameController {
 
   destroy(): void {
     this.audio.stopMusic();
+    this.mpClient.disconnect();
     this.inputMgr.destroy();
     if (this.game) {
       this.game.destroy(true);
@@ -70,11 +74,17 @@ export class GameController {
     }
   }
 
-  startNewRun(mode: GameMode, characterId: CharacterId, variantId?: string): void {
+  startNewRun(
+    mode: GameMode,
+    characterId: CharacterId,
+    variantId?: string,
+    useCoop = false,
+  ): void {
     if (!this.game) return;
     this.audio.unlock();
     this.inputMgr.clearAll();
     const resolvedVariantId = variantId ?? this.saveSys.getSelectedVariantId(characterId);
+    const activeMpClient = useCoop && this.mpClient.isInActiveRoom() ? this.mpClient : null;
 
     if (this.game.scene.isActive('MenuBackgroundScene')) {
       this.game.scene.stop('MenuBackgroundScene');
@@ -82,7 +92,7 @@ export class GameController {
 
     if (this.game.scene.isActive('GameScene')) {
       const gs = this.game.scene.getScene('GameScene') as GameScene;
-      gs.restartRun(mode, characterId, resolvedVariantId);
+      gs.restartRun(mode, characterId, resolvedVariantId, activeMpClient);
       gs.setPaused(false);
     } else {
       this.game.scene.start('GameScene', {
@@ -93,6 +103,7 @@ export class GameController {
         mode,
         characterId,
         variantId: resolvedVariantId,
+        mpClient: activeMpClient,
       });
     }
   }

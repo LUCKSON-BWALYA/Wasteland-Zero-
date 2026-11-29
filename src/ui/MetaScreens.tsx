@@ -19,7 +19,7 @@ import type {
 } from '../game/types';
 
 interface MetaModalProps {
-  activeModal: Exclude<MenuModal, 'none'>;
+  activeModal: Exclude<MenuModal, 'none' | 'multiplayer'>;
   saveData: SaveData;
   onClose: () => void;
   onSelectCharacter: (id: CharacterId) => void;
@@ -68,7 +68,7 @@ export function MetaModal({
     return map;
   }, []);
 
-  const titles: Record<Exclude<MenuModal, 'none'>, string> = {
+  const titles: Record<Exclude<MenuModal, 'none' | 'multiplayer'>, string> = {
     characters: 'SURVIVOR ROSTER',
     armory: 'WASTELAND ARMORY',
     upgrades: 'FIELD UPGRADES',

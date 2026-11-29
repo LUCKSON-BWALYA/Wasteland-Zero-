@@ -5,9 +5,10 @@ const config = {
   bundledWebRuntime: false,
   server: {
     androidScheme: 'https',
+    cleartext: true,
   },
   android: {
-    allowMixedContent: false,
+    allowMixedContent: true,
     backgroundColor: '#0b0d0e',
   },
   ios: {

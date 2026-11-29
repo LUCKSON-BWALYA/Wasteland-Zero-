@@ -12,7 +12,8 @@ export type MenuModal =
   | 'armory'
   | 'upgrades'
   | 'statistics'
-  | 'settings';
+  | 'settings'
+  | 'multiplayer';
 
 export type GameMode = 'survival' | 'campaign' | 'endless';
 
@@ -340,6 +341,23 @@ export interface HUDStateSnapshot {
   boss: HUDBossSnapshot | null;
   bannerText: string | null;
   lowHp: boolean;
+  downed?: boolean;
+  reviveProgress?: number;
+  coopRoomCode?: string;
+  coopIsHost?: boolean;
+  coopWaitingMutation?: boolean;
+  coopSquad?: Array<{
+    id: string;
+    name: string;
+    characterId: CharacterId;
+    variantId: string;
+    hp: number;
+    maxHp: number;
+    down: boolean;
+    connected: boolean;
+    isHost: boolean;
+    kills: number;
+  }>;
 }
 
 export interface RunSummary {
