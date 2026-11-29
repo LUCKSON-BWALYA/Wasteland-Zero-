@@ -3,8 +3,8 @@ import {
   createPixelSpriteSheet,
   createRadialGlowTexture,
   drawPixelGrid,
-  type PaletteMap,
 } from './PixelDraw';
+import { generateWeaponTextures } from './WeaponSprites';
 
 export function generateWeaponAndFxTextures(scene: Phaser.Scene): void {
   generateWeaponTextures(scene);
@@ -12,134 +12,6 @@ export function generateWeaponAndFxTextures(scene: Phaser.Scene): void {
   generateProjectilesAndTrails(scene);
   generateMuzzleAndExplosionSheets(scene);
   generateLightingHalos(scene);
-}
-
-function generateWeaponTextures(scene: Phaser.Scene): void {
-  const pal: PaletteMap = {
-    o: '#090b0c',
-    m: '#64748b',
-    l: '#e2e8f0',
-    d: '#334155',
-    w: '#92400e',
-    W: '#b45309',
-    a: '#f59e0b',
-    g: '#76ff3a',
-    c: '#38bdf8',
-    r: '#ef4444',
-  };
-
-  drawPixelGrid(
-    scene,
-    'weapon_revolver',
-    [
-      '...........',
-      '..oooooooo.',
-      '.olllllmmo.',
-      '.oowWddoo..',
-      '...owWo....',
-    ],
-    pal,
-    2,
-  );
-
-  drawPixelGrid(
-    scene,
-    'weapon_shotgun',
-    [
-      '..............',
-      '..oooooooooooo',
-      '.oWWllllmmmmmo',
-      'ooWWddddWoooo.',
-      'oooo..........',
-    ],
-    pal,
-    2,
-  );
-
-  drawPixelGrid(
-    scene,
-    'weapon_assault_rifle',
-    [
-      '...............',
-      '....ooooo......',
-      '.oooooooooooooo',
-      'odddllllmmmmmao',
-      'oodd.oaoo......',
-      '.....oo........',
-    ],
-    pal,
-    2,
-  );
-
-  drawPixelGrid(
-    scene,
-    'weapon_smg',
-    [
-      '............',
-      '..oooooooooo',
-      '.oddllllmmmo',
-      '..odd.oaoo..',
-      '......ooo...',
-    ],
-    pal,
-    2,
-  );
-
-  drawPixelGrid(
-    scene,
-    'weapon_sniper_rifle',
-    [
-      '......ooooo......',
-      '.....oacco.......',
-      '.oooooooooooooooo',
-      'odddllllmmmmmmmco',
-      'oodd.ooo.........',
-    ],
-    pal,
-    2,
-  );
-
-  drawPixelGrid(
-    scene,
-    'weapon_rocket_launcher',
-    [
-      '................',
-      '.ooooooooooooooo',
-      'orrrmmmddddmmmro',
-      'oaammmmddddmmmro',
-      '.ooooooooooooooo',
-    ],
-    pal,
-    2,
-  );
-
-  drawPixelGrid(
-    scene,
-    'weapon_flamethrower',
-    [
-      '...............',
-      '.oooooooooooooo',
-      'oaaaddddmmmmrro',
-      '.oaaaooodddooo.',
-      '...............',
-    ],
-    pal,
-    2,
-  );
-
-  drawPixelGrid(
-    scene,
-    'weapon_energy_cannon',
-    [
-      '...............',
-      '.oooooooooooooo',
-      'odddggggllgggco',
-      'odddggggllgggco',
-      '.oooooooooooooo',
-    ],
-    pal,
-    2,
-  );
 }
 
 function generatePickupSheets(scene: Phaser.Scene): void {

@@ -4,6 +4,7 @@ export const MUTATIONS: Record<MutationId, MutationDef> = {
   regeneration: {
     id: 'regeneration',
     name: 'Cellular Regeneration',
+    category: 'Survival',
     summary: 'Restore 2 HP every second during combat.',
     maxStacks: 3,
     accentColor: '#4ade80',
@@ -11,6 +12,7 @@ export const MUTATIONS: Record<MutationId, MutationDef> = {
   adrenaline: {
     id: 'adrenaline',
     name: 'Adrenaline Surge',
+    category: 'Combat',
     summary: '+22% move speed and +18% fire rate below 50% HP.',
     maxStacks: 2,
     accentColor: '#f59e0b',
@@ -18,6 +20,7 @@ export const MUTATIONS: Record<MutationId, MutationDef> = {
   explosive_rounds: {
     id: 'explosive_rounds',
     name: 'Explosive Rounds',
+    category: 'Combat',
     summary: 'Projectiles detonate on impact for 25% AoE blast damage.',
     maxStacks: 2,
     accentColor: '#ef4444',
@@ -26,6 +29,7 @@ export const MUTATIONS: Record<MutationId, MutationDef> = {
   toxic_blood: {
     id: 'toxic_blood',
     name: 'Toxic Blood',
+    category: 'Survival',
     summary: 'Emit a caustic burst when hit and poison enemies around you.',
     maxStacks: 2,
     accentColor: '#76ff3a',
@@ -34,6 +38,7 @@ export const MUTATIONS: Record<MutationId, MutationDef> = {
   rapid_reload: {
     id: 'rapid_reload',
     name: 'Rapid Reload',
+    category: 'Utility',
     summary: 'Reload weapons 25% faster per stack.',
     maxStacks: 3,
     accentColor: '#38bdf8',
@@ -41,6 +46,7 @@ export const MUTATIONS: Record<MutationId, MutationDef> = {
   heavy_impact: {
     id: 'heavy_impact',
     name: 'Heavy Impact',
+    category: 'Combat',
     summary: '+18% projectile damage and +25% knockback force.',
     maxStacks: 4,
     accentColor: '#fb923c',
@@ -48,6 +54,7 @@ export const MUTATIONS: Record<MutationId, MutationDef> = {
   extra_vitality: {
     id: 'extra_vitality',
     name: 'Extra Vitality',
+    category: 'Survival',
     summary: '+30 maximum HP and immediately heal 30 HP.',
     maxStacks: 4,
     accentColor: '#f43f5e',
@@ -55,6 +62,7 @@ export const MUTATIONS: Record<MutationId, MutationDef> = {
   critical_strike: {
     id: 'critical_strike',
     name: 'Critical Calibration',
+    category: 'Combat',
     summary: '+12% chance to deal 1.85x critical strike damage.',
     maxStacks: 3,
     accentColor: '#facc15',
@@ -62,6 +70,7 @@ export const MUTATIONS: Record<MutationId, MutationDef> = {
   energy_shield: {
     id: 'energy_shield',
     name: 'Reactive Shield',
+    category: 'Survival',
     summary: 'Gain a 28-HP energy shield that recharges out of harm.',
     maxStacks: 3,
     accentColor: '#60a5fa',
@@ -69,6 +78,7 @@ export const MUTATIONS: Record<MutationId, MutationDef> = {
   ammo_scavenger: {
     id: 'ammo_scavenger',
     name: 'Ammo Scavenger',
+    category: 'Utility',
     summary: '+45% ammo pickup yield and higher drop frequency.',
     maxStacks: 3,
     accentColor: '#a78bfa',

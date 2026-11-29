@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CHARACTER_LIST, CHARACTER_VARIANTS } from '../data/characters';
 import {
+  advanceMutationCharge,
   calculateProjectileDamage,
+  calculateWaveClearScrapBonus,
   computePlayerStats,
   generateArenaLayout,
   getRegionForWave,
@@ -11,6 +13,7 @@ import {
   rollMutationChoices,
   rollWeaponRarity,
 } from './rules';
+import { getPermanentUpgradeCost, PERMANENT_UPGRADES } from './SaveSystem';
 
 test('generateArenaLayout guarantees open spawn clearing and bounded coordinates', () => {
   const layout = generateArenaLayout('dustlands', 42);
@@ -54,15 +57,18 @@ test('computePlayerStats applies character passives, upgrades, and mutations', (
     {
       hull_plating: 2,
       weapon_calibration: 1,
+      rapid_holster: 0,
       field_boots: 1,
+      reactor_capacitor: 0,
+      nano_armor: 0,
       salvage_magnet: 0,
       reserve_ammo: 0,
     },
     0.8,
   );
 
-  // Raven base 110 + 2*12 + 1*30 = 164
-  assert.equal(baseRaven.maxHp, 164);
+  // Raven base 110 + 2*14 + 1*30 = 168
+  assert.equal(baseRaven.maxHp, 168);
   assert.equal(baseRaven.critChance, 0.24);
   assert.ok(baseRaven.damageMultiplier > 1.5);
 
@@ -72,7 +78,10 @@ test('computePlayerStats applies character passives, upgrades, and mutations', (
     {
       hull_plating: 0,
       weapon_calibration: 0,
+      rapid_holster: 0,
       field_boots: 0,
+      reactor_capacitor: 0,
+      nano_armor: 0,
       salvage_magnet: 0,
       reserve_ammo: 0,
     },
@@ -127,7 +136,10 @@ test('Phase B roster has 10 survivors, variants, and evolution scaling', () => {
   const emptyUpgrades = {
     hull_plating: 0,
     weapon_calibration: 0,
+    rapid_holster: 0,
     field_boots: 0,
+    reactor_capacitor: 0,
+    nano_armor: 0,
     salvage_magnet: 0,
     reserve_ammo: 0,
   };
@@ -168,4 +180,61 @@ test('Phase B roster has 10 survivors, variants, and evolution scaling', () => {
   const siege = computePlayerStats('unit09', {}, emptyUpgrades, 1.0, 'unit09_siege_frame');
   assert.equal(siege.maxHp, 150 + 20);
   assert.equal(siege.scrapMultiplier, 1.15);
+});
+
+test('Phase 2 rebalanced permanent upgrades and wave scrap bonuses apply cleanly', () => {
+  assert.equal(PERMANENT_UPGRADES.length, 8);
+  const magnetDef = PERMANENT_UPGRADES.find((u) => u.id === 'salvage_magnet')!;
+  assert.equal(getPermanentUpgradeCost(magnetDef, 0), 20);
+  assert.equal(getPermanentUpgradeCost(magnetDef, 2), 50);
+
+  const upgradedStats = computePlayerStats(
+    'raven',
+    {},
+    {
+      hull_plating: 2,
+      weapon_calibration: 2,
+      rapid_holster: 3,
+      field_boots: 2,
+      reactor_capacitor: 3,
+      nano_armor: 3,
+      salvage_magnet: 2,
+      reserve_ammo: 2,
+    },
+    1.0,
+  );
+  assert.equal(upgradedStats.maxHp, 110 + 28);
+  assert.equal(upgradedStats.moveSpeed, 215 + 20);
+  assert.ok(Math.abs(upgradedStats.fireRateMultiplier - 1.15) < 0.001);
+  assert.ok(Math.abs(upgradedStats.reloadMultiplier - 0.76) < 0.001);
+  assert.ok(Math.abs(upgradedStats.cooldownMultiplier - 0.82) < 0.001);
+  assert.equal(upgradedStats.maxShield, 18);
+  assert.ok(Math.abs(upgradedStats.damageMitigation - 0.12) < 0.001);
+  assert.equal(upgradedStats.magnetRadius, 72 + 48);
+  assert.ok(Math.abs(upgradedStats.scrapMultiplier - 1.16) < 0.001);
+  assert.ok(Math.abs(upgradedStats.reserveBonusRatio - 1.36) < 0.001);
+  assert.ok(Math.abs(upgradedStats.ammoYieldMultiplier - 1.2) < 0.001);
+
+  assert.equal(calculateWaveClearScrapBonus(1, 1), 18);
+  assert.equal(calculateWaveClearScrapBonus(3, 1.5), 45);
+});
+
+test('Phase 4 advanceMutationCharge banks single and multi-level charges cleanly', () => {
+  const partial = advanceMutationCharge(0, 1, 55, 30);
+  assert.equal(partial.gainedCharges, 0);
+  assert.equal(partial.level, 1);
+  assert.equal(partial.xp, 30);
+  assert.equal(partial.xpToNext, 55);
+
+  const single = advanceMutationCharge(30, 1, 55, 35);
+  assert.equal(single.gainedCharges, 1);
+  assert.equal(single.level, 2);
+  assert.equal(single.xp, 10);
+  assert.equal(single.xpToNext, getXpThreshold(2));
+
+  // Massive boss XP burst should cleanly grant 2+ banked mutation charges with bounded remainder
+  const multi = advanceMutationCharge(0, 1, 55, 220);
+  assert.ok(multi.gainedCharges >= 2);
+  assert.ok(multi.xp < multi.xpToNext);
+  assert.equal(multi.level, 1 + multi.gainedCharges);
 });

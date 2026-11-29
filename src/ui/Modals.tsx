@@ -1,8 +1,13 @@
+import { useMemo } from 'react';
 import { CHARACTERS, getVariantById } from '../game/data/characters';
+import { MUTATIONS } from '../game/data/mutations';
+import { renderMutationArtworkDataUrl } from '../game/rendering/MutationSprites';
 import type { MutationDef, MutationId, RunSummary } from '../game/types';
 
 interface MutationModalProps {
   level: number;
+  wave: number;
+  pendingCount: number;
   choices: MutationDef[];
   currentMutations: Partial<Record<MutationId, number>>;
   onSelect: (id: MutationId) => void;
@@ -10,25 +15,40 @@ interface MutationModalProps {
 
 export function MutationModal({
   level,
+  wave,
+  pendingCount,
   choices,
   currentMutations,
   onSelect,
 }: MutationModalProps) {
+  const artworkUrls = useMemo(() => {
+    const map: Partial<Record<MutationId, string>> = {};
+    for (const c of choices) {
+      map[c.id] = renderMutationArtworkDataUrl(c.id, 4);
+    }
+    return map;
+  }, [choices]);
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Select Mutation"
-      className="fixed inset-0 z-40 bg-black/75 flex items-center justify-center p-4 safe-area-pad"
+      className="fixed inset-0 z-40 bg-black/80 flex items-center justify-center p-3 sm:p-4 safe-area-pad"
     >
-      <div className="w-full max-w-3xl bg-[#111517] border border-white/15 rounded-lg p-5 sm:p-6">
-        <div className="flex items-baseline justify-between gap-4 border-b border-white/10 pb-3 mb-5">
+      <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto wz-scroll bg-[#111517] border border-white/15 rounded-lg p-4 sm:p-6">
+        <div className="flex items-baseline justify-between gap-4 border-b border-white/10 pb-3 mb-4 sm:mb-5">
           <div>
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#76ff3a]">
-              MUTATION EVOLVED · LEVEL {level}
+              WAVE {wave} CLEAR · MUTATION LVL {level}
             </h2>
             <p className="text-xs sm:text-sm text-[#9ca8a3] mt-0.5">
-              Choose one adaptation to permanently alter this run.
+              Choose one genetic adaptation to permanently alter this run.
+              {pendingCount > 1 && (
+                <span className="ml-2 font-mono-num text-[#bef264] font-semibold">
+                  ({pendingCount} evolutions ready)
+                </span>
+              )}
             </p>
           </div>
           <span className="font-mono-num text-xs text-[#9ca8a3] hidden sm:inline">
@@ -39,31 +59,89 @@ export function MutationModal({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           {choices.map((m, idx) => {
             const stacks = currentMutations[m.id] ?? 0;
+            const nextRank = stacks + 1;
+            const iconSrc = artworkUrls[m.id];
+            const excludesNames = (m.incompatibleWith ?? [])
+              .map((id) => MUTATIONS[id]?.name)
+              .filter(Boolean);
+
             return (
               <button
                 key={m.id}
                 type="button"
                 onClick={() => onSelect(m.id)}
-                className="text-left bg-[#181e21] hover:bg-[#20282c] border border-white/15 hover:border-[#76ff3a]/70 rounded-md p-4 flex flex-col justify-between transition-colors cursor-pointer min-h-[140px]"
+                className="group text-left bg-[#171d20] hover:bg-[#1e262a] border border-white/15 hover:border-[#76ff3a]/80 rounded-md p-4 flex flex-col justify-between transition-colors cursor-pointer"
               >
                 <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <span className="font-mono-num text-[11px] font-bold px-2 py-0.5 rounded bg-[#0c1012] border border-white/10 text-[#cbd5e1]">
+                      [{idx + 1}] {m.category.toUpperCase()}
+                    </span>
                     <span
                       className="font-mono-num text-xs font-bold"
                       style={{ color: m.accentColor }}
                     >
-                      [{idx + 1}] RANK {stacks + 1}/{m.maxStacks}
+                      RANK {nextRank}/{m.maxStacks}
                     </span>
                   </div>
-                  <h3 className="font-display text-xl font-bold text-[#f4f7f5]">
+
+                  {/* Pixel-Art Mutation Emblem */}
+                  <div
+                    className="w-20 h-20 mx-auto mb-3.5 rounded-md bg-[#0b0e10] border border-white/12 flex items-center justify-center relative overflow-hidden"
+                    style={{
+                      boxShadow: `inset 0 0 20px ${m.accentColor}24`,
+                    }}
+                  >
+                    {iconSrc && (
+                      <img
+                        src={iconSrc}
+                        alt={`${m.name} mutation icon`}
+                        className="w-14 h-14 object-contain transition-transform duration-150 group-hover:scale-110"
+                        style={{ imageRendering: 'pixelated' }}
+                      />
+                    )}
+                  </div>
+
+                  <h3 className="font-display text-xl font-bold text-[#f4f7f5] text-center">
                     {m.name}
                   </h3>
-                  <p className="text-sm text-[#b7c2bd] mt-1.5 leading-snug">
+
+                  {/* Rank Pips */}
+                  <div className="flex items-center justify-center gap-1.5 my-2">
+                    {Array.from({ length: m.maxStacks }, (_, pipIdx) => (
+                      <span
+                        key={pipIdx}
+                        className="h-1.5 w-6 rounded-xs"
+                        style={{
+                          backgroundColor:
+                            pipIdx < stacks
+                              ? m.accentColor
+                              : pipIdx === stacks
+                                ? '#f8fafc'
+                                : '#090b0c',
+                          border: '1px solid rgba(255,255,255,0.12)',
+                        }}
+                      />
+                    ))}
+                  </div>
+
+                  <p className="text-xs sm:text-sm text-[#b7c2bd] mt-1.5 leading-snug text-center">
                     {m.summary}
                   </p>
+
+                  {excludesNames.length > 0 && (
+                    <div className="mt-2 text-[10px] font-mono-num text-[#fca5a5] text-center">
+                      Locks out: {excludesNames.join(', ')}
+                    </div>
+                  )}
                 </div>
-                <div className="mt-4 text-xs font-semibold text-[#76ff3a]">
-                  Apply Mutation
+
+                <div
+                  className="mt-4 pt-2.5 border-t border-white/10 flex items-center justify-between text-xs font-bold"
+                  style={{ color: m.accentColor }}
+                >
+                  <span>{stacks === 0 ? 'NEW ADAPTATION' : 'UPGRADE STACK'}</span>
+                  <span className="text-[#76ff3a]">Select [{idx + 1}] →</span>
                 </div>
               </button>
             );

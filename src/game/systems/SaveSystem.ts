@@ -19,55 +19,97 @@ import type {
 
 const STORAGE_KEY = 'wasteland_zero_save_v1';
 
-export const PERMANENT_UPGRADES: Array<{
+export interface PermanentUpgradeDef {
   id: PermanentUpgradeId;
   name: string;
   desc: string;
+  statSummary: string;
   maxLevel: number;
   baseCost: number;
   costStep: number;
-}> = [
+}
+
+export const PERMANENT_UPGRADES: PermanentUpgradeDef[] = [
   {
     id: 'hull_plating',
     name: 'Reinforced Vest',
-    desc: '+12 maximum HP per rank across all survivors.',
+    desc: '+14 maximum HP per rank across all survivors.',
+    statSummary: '+14 Max HP / rank',
     maxLevel: 6,
-    baseCost: 35,
-    costStep: 25,
+    baseCost: 25,
+    costStep: 20,
   },
   {
     id: 'weapon_calibration',
     name: 'Ballistic Rifling',
-    desc: '+6% weapon damage per rank.',
+    desc: '+7% weapon damage per rank.',
+    statSummary: '+7% Weapon DMG / rank',
     maxLevel: 6,
-    baseCost: 45,
-    costStep: 35,
+    baseCost: 30,
+    costStep: 25,
+  },
+  {
+    id: 'rapid_holster',
+    name: 'Quick-Load Rig',
+    desc: '+8% faster reload speed & +5% fire rate per rank.',
+    statSummary: '+8% Reload · +5% ROF / rank',
+    maxLevel: 5,
+    baseCost: 30,
+    costStep: 25,
   },
   {
     id: 'field_boots',
     name: 'Kinetic Treads',
     desc: '+10 movement speed per rank.',
-    maxLevel: 5,
-    baseCost: 30,
-    costStep: 25,
-  },
-  {
-    id: 'salvage_magnet',
-    name: 'Salvage Magnet',
-    desc: '+22px pickup attraction radius per rank.',
+    statSummary: '+10 Move Speed / rank',
     maxLevel: 5,
     baseCost: 25,
     costStep: 20,
   },
   {
-    id: 'reserve_ammo',
-    name: 'Tactical Bandolier',
-    desc: '+15% reserve ammo capacity per rank.',
+    id: 'reactor_capacitor',
+    name: 'Flux Capacitor',
+    desc: '-6% dash and special ability cooldowns per rank.',
+    statSummary: '-6% Cooldowns / rank',
     maxLevel: 5,
-    baseCost: 30,
+    baseCost: 35,
     costStep: 25,
   },
+  {
+    id: 'nano_armor',
+    name: 'Reactive Carapace',
+    desc: '+4% damage resistance & +6 energy shield per rank.',
+    statSummary: '+4% Armor · +6 Shield / rank',
+    maxLevel: 5,
+    baseCost: 40,
+    costStep: 30,
+  },
+  {
+    id: 'salvage_magnet',
+    name: 'Salvage Magnet',
+    desc: '+24px pickup radius & +8% scrap yield per rank.',
+    statSummary: '+24px Magnet · +8% Scrap / rank',
+    maxLevel: 5,
+    baseCost: 20,
+    costStep: 15,
+  },
+  {
+    id: 'reserve_ammo',
+    name: 'Tactical Bandolier',
+    desc: '+18% max reserve ammo & +10% ammo drop yield per rank.',
+    statSummary: '+18% Reserve · +10% Ammo / rank',
+    maxLevel: 5,
+    baseCost: 25,
+    costStep: 20,
+  },
 ];
+
+export function getPermanentUpgradeCost(
+  def: Pick<PermanentUpgradeDef, 'baseCost' | 'costStep'>,
+  currentRank: number,
+): number {
+  return def.baseCost + Math.max(0, currentRank) * def.costStep;
+}
 
 export function createDefaultSaveData(): SaveData {
   return {
@@ -76,7 +118,7 @@ export function createDefaultSaveData(): SaveData {
     selectedCharacter: 'raven',
     selectedMode: 'survival',
     unlockedCharacters: ['raven'],
-    unlockedWeapons: ['revolver', 'shotgun', 'assault_rifle', 'smg'],
+    unlockedWeapons: ['pistol', 'revolver', 'shotgun', 'assault_rifle', 'smg'],
     selectedVariants: {
       raven: 'raven_standard',
     },
@@ -85,7 +127,10 @@ export function createDefaultSaveData(): SaveData {
     permanentUpgrades: {
       hull_plating: 0,
       weapon_calibration: 0,
+      rapid_holster: 0,
       field_boots: 0,
+      reactor_capacitor: 0,
+      nano_armor: 0,
       salvage_magnet: 0,
       reserve_ammo: 0,
     },
@@ -157,7 +202,7 @@ export class SaveSystem {
           ? parsed.unlockedCharacters
           : defaults.unlockedCharacters,
         unlockedWeapons: Array.isArray(parsed.unlockedWeapons)
-          ? parsed.unlockedWeapons
+          ? Array.from(new Set<WeaponId>(['pistol', ...parsed.unlockedWeapons]))
           : defaults.unlockedWeapons,
       };
     } catch {
@@ -286,9 +331,9 @@ export class SaveSystem {
   buyPermanentUpgrade(id: PermanentUpgradeId): { ok: boolean; data: SaveData } {
     const def = PERMANENT_UPGRADES.find((u) => u.id === id);
     if (!def) return { ok: false, data: this.data };
-    const rank = this.data.permanentUpgrades[id];
+    const rank = this.data.permanentUpgrades[id] ?? 0;
     if (rank >= def.maxLevel) return { ok: false, data: this.data };
-    const cost = def.baseCost + rank * def.costStep;
+    const cost = getPermanentUpgradeCost(def, rank);
     if (this.data.scrap < cost) return { ok: false, data: this.data };
     this.data.scrap -= cost;
     this.data.permanentUpgrades[id] = rank + 1;

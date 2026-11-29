@@ -120,4 +120,20 @@ export class GameController {
       gs.applyMutation(id);
     }
   }
+
+  grantXp(amount: number): void {
+    if (!this.game) return;
+    const gs = this.game.scene.getScene('GameScene') as GameScene | undefined;
+    if (gs && this.game.scene.isActive('GameScene')) {
+      gs.grantXp(amount);
+    }
+  }
+
+  clearWaveForTest(): void {
+    if (!this.game) return;
+    const gs = this.game.scene.getScene('GameScene') as GameScene | undefined;
+    if (gs && this.game.scene.isActive('GameScene')) {
+      gs.clearWaveForTest();
+    }
+  }
 }

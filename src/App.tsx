@@ -30,6 +30,7 @@ const INITIAL_HUD: HUDStateSnapshot = {
   xp: 0,
   xpToNext: 55,
   level: 1,
+  pendingMutations: 0,
   wave: 1,
   regionId: 'dustlands',
   regionName: 'THE DUSTLANDS',
@@ -168,6 +169,7 @@ export default function App() {
       },
     });
     controllerRef.current = ctrl;
+    (window as unknown as { __wzController?: GameController }).__wzController = ctrl;
     setSaveData({ ...ctrl.saveSys.getData() });
 
     if (mountRef.current) {
@@ -183,6 +185,7 @@ export default function App() {
     }
 
     return () => {
+      delete (window as unknown as { __wzController?: GameController }).__wzController;
       ctrl.destroy();
       controllerRef.current = null;
     };
@@ -209,17 +212,20 @@ export default function App() {
         }
       } else if (screenRef.current === 'mutation' && mutationChoices.length > 0) {
         if (e.code === 'Digit1' && mutationChoices[0]) {
-          ctrl.applyMutation(mutationChoices[0].id);
+          const picked = mutationChoices[0].id;
           setMutationChoices([]);
           setScreen('playing');
+          ctrl.applyMutation(picked);
         } else if (e.code === 'Digit2' && mutationChoices[1]) {
-          ctrl.applyMutation(mutationChoices[1].id);
+          const picked = mutationChoices[1].id;
           setMutationChoices([]);
           setScreen('playing');
+          ctrl.applyMutation(picked);
         } else if (e.code === 'Digit3' && mutationChoices[2]) {
-          ctrl.applyMutation(mutationChoices[2].id);
+          const picked = mutationChoices[2].id;
           setMutationChoices([]);
           setScreen('playing');
+          ctrl.applyMutation(picked);
         }
       } else if (screenRef.current === 'paused' && !settingsOpenInPause) {
         if (e.code === 'Escape' || e.code === 'KeyP') {
@@ -491,12 +497,14 @@ export default function App() {
       {screen === 'mutation' && mutationChoices.length > 0 && (
         <MutationModal
           level={hud.level}
+          wave={hud.wave}
+          pendingCount={hud.pendingMutations}
           choices={mutationChoices}
           currentMutations={hud.mutations}
           onSelect={(id: MutationId) => {
-            controllerRef.current?.applyMutation(id);
             setMutationChoices([]);
             setScreen('playing');
+            controllerRef.current?.applyMutation(id);
           }}
         />
       )}

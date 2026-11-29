@@ -315,42 +315,57 @@ export function computePlayerStats(
   const adrenalineActive = adrenalineStacks > 0 && currentHpRatio <= 0.5;
   const bloodReaperActive = perk === 'blood_reaper' && currentHpRatio <= 0.55;
 
+  const hullRank = upgrades.hull_plating ?? 0;
+  const weaponRank = upgrades.weapon_calibration ?? 0;
+  const holsterRank = upgrades.rapid_holster ?? 0;
+  const bootsRank = upgrades.field_boots ?? 0;
+  const capacitorRank = upgrades.reactor_capacitor ?? 0;
+  const armorRank = upgrades.nano_armor ?? 0;
+  const magnetRank = upgrades.salvage_magnet ?? 0;
+  const ammoRank = upgrades.reserve_ammo ?? 0;
+
   const maxHp =
     char.maxHp +
     clampedRank * 8 +
-    upgrades.hull_plating * 12 +
+    hullRank * 14 +
     vitalityStacks * 30 +
     (perk === 'juggernaut' ? 20 : 0);
 
   const moveSpeed =
-    (char.moveSpeed + clampedRank * 3 + upgrades.field_boots * 10) *
+    (char.moveSpeed + clampedRank * 3 + bootsRank * 10) *
     (adrenalineActive ? 1 + 0.22 * adrenalineStacks : 1) *
     (perk === 'void_walker' ? 1.08 : 1);
 
   const damageMultiplier =
     char.damageMultiplier *
     (1 + clampedRank * 0.04) *
-    (1 + upgrades.weapon_calibration * 0.06) *
+    (1 + weaponRank * 0.07) *
     (1 + heavyStacks * 0.18) *
     (bloodReaperActive ? 1.22 : 1);
 
-  const reloadMultiplier = Math.max(0.35, Math.pow(0.75, reloadStacks));
+  const reloadMultiplier = Math.max(
+    0.32,
+    Math.pow(0.75, reloadStacks) * Math.max(0.55, 1 - holsterRank * 0.08),
+  );
   const baseCrit = characterId === 'nyx' ? 0.16 : 0;
   const critChance = Math.min(0.8, baseCrit + critStacks * 0.12);
   const critMultiplier = characterId === 'zero' ? 2.2 : 1.85;
   const fireRateMultiplier =
+    (1 + holsterRank * 0.05) *
     (adrenalineActive ? 1 + 0.18 * adrenalineStacks : 1) *
     (perk === 'scavenger_gold' ? 1.1 : 1);
 
   const knockbackMultiplier =
     (1 + heavyStacks * 0.25) * (characterId === 'brute' ? 1.25 : 1);
   const ammoYieldMultiplier =
-    (1 + ammoStacks * 0.45) * (characterId === 'patch' ? 1.25 : 1);
+    (1 + ammoStacks * 0.45) * (characterId === 'patch' ? 1.25 : 1) * (1 + ammoRank * 0.1);
   const scrapMultiplier =
     (characterId === 'patch' ? 1.35 : 1) *
-    (perk === 'juggernaut' ? 1.15 : perk === 'scavenger_gold' ? 1.2 : 1);
+    (perk === 'juggernaut' ? 1.15 : perk === 'scavenger_gold' ? 1.2 : 1) *
+    (1 + magnetRank * 0.08);
 
-  const cooldownMultiplier = characterId === 'echo' ? 0.8 : 1;
+  const cooldownMultiplier =
+    (characterId === 'echo' ? 0.8 : 1) * Math.max(0.65, 1 - capacitorRank * 0.06);
   const projectileSpeedMultiplier = characterId === 'zero' ? 1.2 : 1;
   const projectileRangeMultiplier = characterId === 'zero' ? 1.15 : 1;
   const eliteBossDamageMultiplier = characterId === 'morph' ? 1.25 : 1;
@@ -358,12 +373,12 @@ export function computePlayerStats(
   const nuclearSpecialBlast = perk === 'nuclear_ghost' || perk === 'void_walker';
 
   const regenPerSecond = regenStacks * 2.0;
-  const maxShield = shieldStacks * 28;
-  const damageMitigation =
-    characterId === 'brute' ? 0.22 : characterId === 'unit09' ? 0.15 : 0;
+  const maxShield = shieldStacks * 28 + armorRank * 6;
+  const baseMitigation = characterId === 'brute' ? 0.22 : characterId === 'unit09' ? 0.15 : 0;
+  const damageMitigation = Math.min(0.65, baseMitigation + armorRank * 0.04);
   const explosiveBlastRatio = explosiveStacks > 0 ? 0.25 * explosiveStacks : 0;
-  const magnetRadius = 72 + upgrades.salvage_magnet * 22;
-  const reserveBonusRatio = 1 + upgrades.reserve_ammo * 0.15;
+  const magnetRadius = 72 + magnetRank * 24;
+  const reserveBonusRatio = 1 + ammoRank * 0.18;
 
   return {
     maxHp,
@@ -493,4 +508,39 @@ export function getWaveConfig(wave: number, mode: GameMode): WaveConfig {
 
 export function getXpThreshold(level: number): number {
   return Math.round(55 + (level - 1) * 35 + Math.pow(level - 1, 1.35) * 14);
+}
+
+export interface MutationChargeResult {
+  xp: number;
+  level: number;
+  xpToNext: number;
+  gainedCharges: number;
+}
+
+export function advanceMutationCharge(
+  currentXp: number,
+  currentLevel: number,
+  currentThreshold: number,
+  amount: number,
+): MutationChargeResult {
+  let xp = Math.max(0, currentXp) + Math.max(0, amount);
+  let level = Math.max(1, currentLevel);
+  let xpToNext = Math.max(1, currentThreshold);
+  let gainedCharges = 0;
+
+  while (xp >= xpToNext) {
+    xp -= xpToNext;
+    level += 1;
+    xpToNext = getXpThreshold(level);
+    gainedCharges += 1;
+  }
+
+  return { xp, level, xpToNext, gainedCharges };
+}
+
+export function calculateWaveClearScrapBonus(
+  wave: number,
+  scrapMultiplier = 1,
+): number {
+  return Math.max(10, Math.round((12 + Math.max(1, wave) * 6) * scrapMultiplier));
 }

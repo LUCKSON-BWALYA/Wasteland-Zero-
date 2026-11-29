@@ -5,10 +5,17 @@ import { REGIONS } from '../data/regions';
 import { RARITY_MULTIPLIERS, WEAPONS, WEAPON_LIST } from '../data/weapons';
 import { InputManager } from '../controls/InputManager';
 import { getVariantSheetKey } from '../rendering/CharacterSprites';
+import {
+  computeWeaponTransform,
+  WEAPON_ATTACH_SPECS,
+  type WeaponAnimState,
+} from '../rendering/WeaponAttachment';
 import { AudioManager } from '../systems/AudioManager';
 import {
+  advanceMutationCharge,
   ArenaLayout,
   calculateProjectileDamage,
+  calculateWaveClearScrapBonus,
   computePlayerStats,
   generateArenaLayout,
   getWaveConfig,
@@ -84,6 +91,8 @@ interface ProjectileObj {
   blastRatio: number;
   isToxic: boolean;
   isFlame: boolean;
+  isCryo: boolean;
+  chainCount: number;
   trailAccum: number;
   textureKey: string;
   hitIds: Set<number>;
@@ -109,6 +118,7 @@ interface EnemyObj {
   hasAttackToken: boolean;
   flashTimer: number;
   slowTimer: number;
+  slowKind: 'toxic' | 'cryo';
   koTimer: number;
   strafeDir: number;
   chargeTargetX: number;
@@ -275,6 +285,7 @@ export class GameScene extends Phaser.Scene {
   private xp = 0;
   private level = 1;
   private xpToNext = 55;
+  private pendingMutations = 0;
   private regenAccum = 0;
   private hazardTickTimer = 0;
 
@@ -306,6 +317,8 @@ export class GameScene extends Phaser.Scene {
   private waveEnemiesToSpawn = 0;
   private waveSpawnTimer = 0;
   private waveClearDelay = 0;
+  private waveRewardGranted = false;
+  private endOfWaveMutationResolved = false;
   private nextEnemyUid = 1;
 
   // Visuals & Pools
@@ -395,7 +408,7 @@ export class GameScene extends Phaser.Scene {
       this.saveSys.getSurvivorRank(this.characterId),
     );
     this.playerHp = stats.maxHp;
-    this.playerShield = 0;
+    this.playerShield = stats.maxShield;
     this.shieldRegenDelay = 0;
     this.unit09ShieldTimer = 0;
     this.stealthTimer = 0;
@@ -413,6 +426,7 @@ export class GameScene extends Phaser.Scene {
     this.xp = 0;
     this.level = 1;
     this.xpToNext = getXpThreshold(1);
+    this.pendingMutations = 0;
     this.regenAccum = 0;
 
     const primaryDef = WEAPONS[char.startingWeapon];
@@ -462,6 +476,8 @@ export class GameScene extends Phaser.Scene {
         blastRatio: 0,
         isToxic: false,
         isFlame: false,
+        isCryo: false,
+        chainCount: 0,
         trailAccum: 0,
         textureKey: 'proj_bullet',
         hitIds: new Set<number>(),
@@ -493,6 +509,7 @@ export class GameScene extends Phaser.Scene {
         hasAttackToken: false,
         flashTimer: 0,
         slowTimer: 0,
+        slowKind: 'toxic',
         koTimer: 0,
         strafeDir: 1,
         chargeTargetX: 0,
@@ -889,8 +906,10 @@ export class GameScene extends Phaser.Scene {
     this.playerSprite.play(`anim_${this.variantId}_idle`);
 
     const activeWeapon = this.weaponSlots[this.activeSlot]!;
+    const spec = WEAPON_ATTACH_SPECS[activeWeapon.defId];
     this.playerWeaponSprite = this.add
-      .image(this.playerX + 12, this.playerY, `weapon_${activeWeapon.defId}`)
+      .image(this.playerX, this.playerY, `weapon_${activeWeapon.defId}`)
+      .setOrigin(spec.gripOriginX, spec.gripOriginY)
       .setDepth(7);
 
     this.muzzleLight = this.add
@@ -943,6 +962,8 @@ export class GameScene extends Phaser.Scene {
 
     this.waveEnemiesToSpawn = cfg.enemyCount;
     this.waveSpawnTimer = waveNum === 1 ? 0.9 : 0.4; // Approachable opening moment
+    this.waveRewardGranted = false;
+    this.endOfWaveMutationResolved = false;
     this.portalActive = false;
     this.portalSprite.setVisible(false);
     this.portalLight.setVisible(false);
@@ -984,8 +1005,30 @@ export class GameScene extends Phaser.Scene {
       const stats = this.getCurrentPlayerStats();
       this.playerShield = stats.maxShield;
     }
-    this.isPaused = false;
+
+    this.pendingMutations = Math.max(0, this.pendingMutations - 1);
+    if (this.pendingMutations > 0 && this.presentNextPendingMutation()) {
+      this.pushHudSnapshot();
+      return;
+    }
+
+    this.pendingMutations = 0;
+    this.endOfWaveMutationResolved = true;
+    this.setPaused(false);
     this.pushHudSnapshot();
+  }
+
+  private presentNextPendingMutation(): boolean {
+    if (this.pendingMutations <= 0) return false;
+    const choices = rollMutationChoices(this.mutations, 3);
+    if (choices.length === 0) {
+      this.pendingMutations = 0;
+      return false;
+    }
+    this.setPaused(true);
+    this.pushHudSnapshot();
+    this.callbacks.onMutationChoice(choices);
+    return true;
   }
 
   public restartRun(mode: GameMode, characterId: CharacterId, variantId?: string): void {
@@ -1306,32 +1349,34 @@ export class GameScene extends Phaser.Scene {
 
     // State-driven 16-bit character animation selection
     const speedMag = Math.hypot(this.playerVx, this.playerVy);
-    let desiredAnim = `anim_${this.variantId}_idle`;
+    let animState: WeaponAnimState = 'idle';
     if (this.dashTimer > 0) {
-      desiredAnim = `anim_${this.variantId}_dash`;
+      animState = 'dash';
     } else if (this.specialAnimTimer > 0) {
-      desiredAnim = `anim_${this.variantId}_special`;
+      animState = 'special';
     } else if (this.hurtAnimTimer > 0) {
-      desiredAnim = `anim_${this.variantId}_hurt`;
+      animState = 'hurt';
     } else if (this.shootAnimTimer > 0) {
-      desiredAnim = `anim_${this.variantId}_shoot`;
+      animState = 'shoot';
     } else if (weapon.reloading) {
-      desiredAnim = `anim_${this.variantId}_reload`;
+      animState = 'reload';
     } else if (speedMag > 215) {
-      desiredAnim = `anim_${this.variantId}_run`;
+      animState = 'run';
     } else if (speedMag > 24) {
-      desiredAnim = `anim_${this.variantId}_walk`;
+      animState = 'walk';
     }
 
+    const desiredAnim = `anim_${this.variantId}_${animState}`;
     if (desiredAnim !== this.lastPlayerAnim) {
       this.playerSprite.play(desiredAnim, true);
       this.lastPlayerAnim = desiredAnim;
     }
 
     // Update player visuals, shadow, and radial light
+    const charScale = this.mutantFormTimer > 0 ? 1.24 : 1;
     this.playerSprite.setPosition(this.playerX, this.playerY);
     this.playerSprite.setFlipX(Math.cos(this.playerAimAngle) < 0);
-    this.playerSprite.setScale(this.mutantFormTimer > 0 ? 1.24 : 1);
+    this.playerSprite.setScale(charScale);
     this.playerShadow.setPosition(this.playerX, this.playerY + 16);
     this.playerLight.setPosition(this.playerX, this.playerY);
 
@@ -1351,15 +1396,37 @@ export class GameScene extends Phaser.Scene {
       this.playerSprite.clearTint().setTintMode(Phaser.TintModes.MULTIPLY);
     }
 
-    const recoilKick = this.shootAnimTimer > 0 ? 3 : 0;
-    const gunDist = 16 - recoilKick;
-    this.playerWeaponSprite.setPosition(
-      this.playerX + Math.cos(this.playerAimAngle) * gunDist,
-      this.playerY + Math.sin(this.playerAimAngle) * gunDist + 2,
-    );
-    this.playerWeaponSprite.setRotation(this.playerAimAngle);
-    this.playerWeaponSprite.setFlipY(Math.cos(this.playerAimAngle) < 0);
-    this.playerWeaponSprite.setAlpha(this.stealthTimer > 0 ? 0.45 : 1);
+    const animFrameOffset = this.playerSprite.anims.currentFrame?.index ?? 0;
+    const weaponXform = computeWeaponTransform({
+      playerX: this.playerX,
+      playerY: this.playerY,
+      aimAngle: this.playerAimAngle,
+      characterId: this.characterId,
+      variantId: this.variantId,
+      weaponId: weapon.defId,
+      animState,
+      animFrameOffset,
+      shootProgress: Math.max(0, this.shootAnimTimer / 0.11),
+      reloadProgress: weapon.reloadProgress,
+      scaleMult: charScale,
+    });
+
+    this.playerWeaponSprite
+      .setPosition(weaponXform.x, weaponXform.y)
+      .setOrigin(weaponXform.originX, weaponXform.originY)
+      .setRotation(weaponXform.rotation)
+      .setFlipY(weaponXform.flipY)
+      .setDepth(weaponXform.depth)
+      .setScale(weaponXform.scale)
+      .setAlpha(this.stealthTimer > 0 ? 0.45 : 1);
+
+    if (this.muzzleFlashTimer > 0) {
+      this.muzzleFlashSprite
+        .setPosition(weaponXform.muzzleX, weaponXform.muzzleY)
+        .setRotation(weaponXform.rotation)
+        .setDepth(weaponXform.depth + 1);
+      this.muzzleLight.setPosition(weaponXform.muzzleX, weaponXform.muzzleY);
+    }
 
     if (this.playerShield > 0) {
       this.playerShieldRing.setPosition(this.playerX, this.playerY).setVisible(true);
@@ -1408,8 +1475,33 @@ export class GameScene extends Phaser.Scene {
       def.fireRate * rarityMult.fireRate * stats.fireRateMultiplier * mutantRateBoost;
     this.fireCooldown = 1 / effectiveRate;
 
-    const muzzleX = this.playerX + Math.cos(this.playerAimAngle) * 20;
-    const muzzleY = this.playerY + Math.sin(this.playerAimAngle) * 20;
+    const charScale = this.mutantFormTimer > 0 ? 1.24 : 1;
+    const animFrameOffset = this.playerSprite.anims.currentFrame?.index ?? 0;
+    const weaponXform = computeWeaponTransform({
+      playerX: this.playerX,
+      playerY: this.playerY,
+      aimAngle: this.playerAimAngle,
+      characterId: this.characterId,
+      variantId: this.variantId,
+      weaponId: weapon.defId,
+      animState: 'shoot',
+      animFrameOffset,
+      shootProgress: 0, // Muzzle position before recoil
+      reloadProgress: 0,
+      scaleMult: charScale,
+    });
+
+    // Safe muzzle origin: pull back slightly if barrel tip is inside an adjacent wall
+    let muzzleX = weaponXform.muzzleX;
+    let muzzleY = weaponXform.muzzleY;
+    if (this.pointHitsWall(muzzleX, muzzleY)) {
+      muzzleX = (this.playerX + weaponXform.muzzleX) * 0.5;
+      muzzleY = (this.playerY + weaponXform.muzzleY) * 0.5;
+      if (this.pointHitsWall(muzzleX, muzzleY)) {
+        muzzleX = this.playerX;
+        muzzleY = this.playerY;
+      }
+    }
 
     const effectiveDmgMult =
       stats.damageMultiplier * (this.mutantFormTimer > 0 ? 1.35 : 1);
@@ -1417,6 +1509,28 @@ export class GameScene extends Phaser.Scene {
       0.95,
       stats.critChance + (this.stealthTimer > 0 ? 0.45 : 0),
     );
+
+    const texKey = def.isFlame
+      ? 'proj_flame'
+      : def.isCryo
+        ? 'proj_cryo'
+        : def.isTesla
+          ? 'proj_tesla'
+          : def.isLaser
+            ? 'proj_laser'
+            : def.isRail
+              ? 'proj_rail'
+              : def.isExperimental
+                ? 'proj_void'
+                : def.id === 'plasma_rifle'
+                  ? 'proj_plasma'
+                  : def.isEnergy
+                    ? 'proj_energy'
+                    : def.explosiveRadius
+                      ? 'proj_rocket'
+                      : def.pellets > 1
+                        ? 'proj_shell'
+                        : 'proj_bullet';
 
     for (let i = 0; i < def.pellets; i++) {
       const spreadRad = Phaser.Math.DegToRad(
@@ -1430,16 +1544,6 @@ export class GameScene extends Phaser.Scene {
         effectiveCritChance,
         stats.critMultiplier,
       );
-
-      const texKey = def.isFlame
-        ? 'proj_flame'
-        : def.isEnergy
-          ? 'proj_energy'
-          : def.explosiveRadius
-            ? 'proj_rocket'
-            : def.pellets > 1
-              ? 'proj_shell'
-              : 'proj_bullet';
 
       const spd = def.projectileSpeed * stats.projectileSpeedMultiplier;
       this.spawnProjectile({
@@ -1457,21 +1561,45 @@ export class GameScene extends Phaser.Scene {
         blastRatio: stats.explosiveBlastRatio,
         isToxic: this.characterId === 'toxin',
         isFlame: Boolean(def.isFlame),
+        isCryo: Boolean(def.isCryo),
+        chainCount: def.chainCount ?? 0,
         texture: texKey,
         angle,
       });
     }
 
+    if (def.isRail) {
+      const beamEndX = muzzleX + Math.cos(this.playerAimAngle) * 260;
+      const beamEndY = muzzleY + Math.sin(this.playerAimAngle) * 260;
+      const beam = this.add.graphics().setDepth(8);
+      beam.lineStyle(3, 0x22d3ee, 0.9);
+      beam.lineBetween(muzzleX, muzzleY, beamEndX, beamEndY);
+      this.tweens.add({
+        targets: beam,
+        alpha: 0,
+        duration: 140,
+        onComplete: () => beam.destroy(),
+      });
+    }
+
+    const spec = WEAPON_ATTACH_SPECS[weapon.defId];
     this.shootAnimTimer = 0.11;
     this.muzzleFlashSprite
-      .setPosition(muzzleX, muzzleY)
+      .setPosition(weaponXform.muzzleX, weaponXform.muzzleY)
       .setRotation(this.playerAimAngle)
+      .setTint(spec.muzzleColor)
+      .setScale(spec.muzzleScale)
+      .setDepth(weaponXform.depth + 1)
       .setVisible(true);
     this.muzzleFlashSprite.play('anim_muzzle_flash');
-    this.muzzleLight.setPosition(muzzleX, muzzleY).setAlpha(0.75).setVisible(true);
+    this.muzzleLight
+      .setPosition(weaponXform.muzzleX, weaponXform.muzzleY)
+      .setTint(spec.muzzleColor)
+      .setAlpha(0.75)
+      .setVisible(true);
     this.muzzleFlashTimer = 0.065;
     if (!def.isFlame && !def.isEnergy) {
-      this.spawnCasing(this.playerX, this.playerY, this.playerAimAngle);
+      this.spawnCasing(weaponXform.x, weaponXform.y, this.playerAimAngle);
     }
     this.audio.playShot(weapon.defId);
     this.addTrauma(def.explosiveRadius ? 0.34 : def.pellets > 1 ? 0.2 : 0.09);
@@ -1713,6 +1841,8 @@ export class GameScene extends Phaser.Scene {
     blastRatio: number;
     isToxic: boolean;
     isFlame: boolean;
+    isCryo?: boolean;
+    chainCount?: number;
     texture: string;
     angle: number;
   }): void {
@@ -1733,6 +1863,8 @@ export class GameScene extends Phaser.Scene {
     slot.blastRatio = opts.blastRatio;
     slot.isToxic = opts.isToxic;
     slot.isFlame = opts.isFlame;
+    slot.isCryo = Boolean(opts.isCryo);
+    slot.chainCount = opts.chainCount ?? 0;
     slot.trailAccum = 0;
     slot.textureKey = opts.texture;
     slot.hitIds.clear();
@@ -1760,18 +1892,43 @@ export class GameScene extends Phaser.Scene {
         p.trailAccum += stepDist;
         if (p.trailAccum >= 22) {
           p.trailAccum = 0;
+          const isEnergyTex =
+            p.textureKey === 'proj_energy' ||
+            p.textureKey === 'proj_toxic' ||
+            p.textureKey === 'proj_plasma' ||
+            p.textureKey === 'proj_laser' ||
+            p.textureKey === 'proj_cryo' ||
+            p.textureKey === 'proj_tesla' ||
+            p.textureKey === 'proj_rail' ||
+            p.textureKey === 'proj_void';
           const trailTex =
             p.textureKey === 'proj_rocket'
               ? 'fx_trail_smoke'
-              : p.textureKey === 'proj_energy' || p.textureKey === 'proj_toxic'
+              : isEnergyTex
                 ? 'fx_trail_plasma'
                 : 'fx_trail_bullet';
+          const trailTint =
+            p.textureKey === 'proj_cryo'
+              ? 0x38bdf8
+              : p.textureKey === 'proj_laser'
+                ? 0xf43f5e
+                : p.textureKey === 'proj_tesla'
+                  ? 0x60a5fa
+                  : p.textureKey === 'proj_rail'
+                    ? 0x22d3ee
+                    : p.textureKey === 'proj_void'
+                      ? 0xc084fc
+                      : p.fromPlayer
+                        ? p.isToxic
+                          ? 0x76ff3a
+                          : 0xffffff
+                        : 0xef4444;
           this.spawnTrailParticle(
             p.x,
             p.y,
             Math.atan2(p.vy, p.vx),
             trailTex,
-            p.fromPlayer ? (p.isToxic ? 0x76ff3a : 0xffffff) : 0xef4444,
+            trailTint,
           );
         }
       }
@@ -1851,8 +2008,12 @@ export class GameScene extends Phaser.Scene {
                 p.isCrit,
                 (p.vx / dirLen) * p.knockback,
                 (p.vy / dirLen) * p.knockback,
-                p.isToxic,
+                p.isToxic || p.isCryo,
+                p.isCryo ? 'cryo' : 'toxic',
               );
+              if (p.chainCount > 0) {
+                this.triggerChainLightning(e, Math.round(p.damage * 0.65), p.chainCount);
+              }
               if (p.explosiveRadius > 0) {
                 this.detonateExplosion(p.x, p.y, p.explosiveRadius, p.damage);
                 consumed = true;
@@ -1896,9 +2057,9 @@ export class GameScene extends Phaser.Scene {
         this.detonateExplosion(prop.x, prop.y, 96, 58, true);
       } else {
         const roll = Math.random();
-        if (roll < 0.45) this.spawnPickup('ammo', prop.x, prop.y, 1);
-        else if (roll < 0.72) this.spawnPickup('medkit', prop.x, prop.y, 20);
-        else this.spawnPickup('scrap', prop.x, prop.y, 4);
+        if (roll < 0.36) this.spawnPickup('ammo', prop.x, prop.y, 1);
+        else if (roll < 0.6) this.spawnPickup('medkit', prop.x, prop.y, 20);
+        else this.spawnPickup('scrap', prop.x, prop.y, 5 + Math.floor(this.wave * 0.5));
       }
     }
   }
@@ -1959,6 +2120,44 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private triggerChainLightning(source: EnemyObj, chainDamage: number, hops: number): void {
+    const visited = new Set<number>([source.uid]);
+    let curX = source.x;
+    let curY = source.y;
+    const bolt = this.add.graphics().setDepth(9);
+    bolt.lineStyle(2, 0x93c5fd, 0.95);
+
+    for (let h = 0; h < hops; h++) {
+      let best: EnemyObj | null = null;
+      let bestDist = 140;
+      for (const e of this.enemies) {
+        if (!e.active || e.koTimer > 0 || visited.has(e.uid)) continue;
+        const d = Math.hypot(e.x - curX, e.y - curY);
+        if (d < bestDist) {
+          bestDist = d;
+          best = e;
+        }
+      }
+      if (!best) break;
+      visited.add(best.uid);
+      const midX = (curX + best.x) * 0.5 + (Math.random() - 0.5) * 14;
+      const midY = (curY + best.y) * 0.5 + (Math.random() - 0.5) * 14;
+      bolt.lineBetween(curX, curY, midX, midY);
+      bolt.lineBetween(midX, midY, best.x, best.y);
+      this.damageEnemy(best, chainDamage, false, 0, 0, false);
+      this.spawnParticleBurst(best.x, best.y, 5, 0x60a5fa, 100);
+      curX = best.x;
+      curY = best.y;
+    }
+
+    this.tweens.add({
+      targets: bolt,
+      alpha: 0,
+      duration: 140,
+      onComplete: () => bolt.destroy(),
+    });
+  }
+
   private damageEnemy(
     e: EnemyObj,
     damage: number,
@@ -1966,6 +2165,7 @@ export class GameScene extends Phaser.Scene {
     kbX: number,
     kbY: number,
     applySlow: boolean,
+    slowKind: 'toxic' | 'cryo' = 'toxic',
   ): void {
     const stats = this.getCurrentPlayerStats();
     const isHeavyOrElite = e.defId === 'elite' || e.defId === 'brute';
@@ -1977,10 +2177,19 @@ export class GameScene extends Phaser.Scene {
     e.flashTimer = 0.07;
     e.vx += kbX;
     e.vy += kbY;
-    if (applySlow) e.slowTimer = Math.max(e.slowTimer, 1.8);
+    if (applySlow) {
+      e.slowTimer = Math.max(e.slowTimer, slowKind === 'cryo' ? 2.6 : 1.8);
+      e.slowKind = slowKind;
+    }
 
     this.audio.playHit(isCrit);
-    this.spawnParticleBurst(e.x, e.y, isCrit ? 9 : 5, isCrit ? 0xfacc15 : 0x76ff3a, 110);
+    this.spawnParticleBurst(
+      e.x,
+      e.y,
+      isCrit ? 9 : 5,
+      isCrit ? 0xfacc15 : slowKind === 'cryo' && applySlow ? 0x38bdf8 : 0x76ff3a,
+      110,
+    );
     this.spawnFloatingText(
       e.x,
       e.y - e.radius,
@@ -2014,7 +2223,8 @@ export class GameScene extends Phaser.Scene {
     const def = ENEMIES[e.defId];
     const stats = this.getCurrentPlayerStats();
     this.spawnPickup('xp', e.x, e.y, def.xpValue);
-    if (Math.random() < 0.55) {
+    const scrapChance = e.defId === 'elite' || e.defId === 'brute' ? 1.0 : 0.78;
+    if (Math.random() < scrapChance) {
       this.spawnPickup('scrap', e.x + 8, e.y - 6, def.scrapValue);
     }
     const ammoChance = 0.14 * stats.ammoYieldMultiplier;
@@ -2065,9 +2275,15 @@ export class GameScene extends Phaser.Scene {
       this.boss.telegraphGfx.setVisible(false);
       this.bossesDefeated += 1;
       this.score += def.scoreValue;
-      this.scrapEarned += def.scrapValue;
+      const bossScrap = Math.round(def.scrapValue * stats.scrapMultiplier);
+      this.scrapEarned += bossScrap;
       this.gainXp(def.xpValue);
       this.detonateExplosion(this.boss.x, this.boss.y, 120, 0);
+      this.spawnFloatingText(this.boss.x, this.boss.y - 26, `+${bossScrap} BOSS SCRAP`, '#fbbf24');
+      for (let i = 0; i < 5; i++) {
+        const ang = (i / 5) * Math.PI * 2;
+        this.spawnPickup('scrap', this.boss.x + Math.cos(ang) * 26, this.boss.y + Math.sin(ang) * 26, 6);
+      }
       this.spawnPickup('medkit', this.boss.x - 16, this.boss.y, 35);
       this.spawnPickup('ammo', this.boss.x + 16, this.boss.y, 1);
       this.spawnRandomWeaponDrop(this.boss.x, this.boss.y + 18);
@@ -2196,7 +2412,9 @@ export class GameScene extends Phaser.Scene {
         e.sprite.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
       } else if (e.slowTimer > 0) {
         e.slowTimer -= dt;
-        e.sprite.setTintMode(Phaser.TintModes.MULTIPLY).setTint(0x76ff3a);
+        e.sprite
+          .setTintMode(Phaser.TintModes.MULTIPLY)
+          .setTint(e.slowKind === 'cryo' ? 0x38bdf8 : 0x76ff3a);
       } else {
         e.sprite.clearTint().setTintMode(Phaser.TintModes.MULTIPLY);
       }
@@ -2612,6 +2830,7 @@ export class GameScene extends Phaser.Scene {
     slot.hasAttackToken = false;
     slot.flashTimer = 0;
     slot.slowTimer = 0;
+    slot.slowKind = 'toxic';
     slot.koTimer = 0;
     slot.strafeDir = Math.random() < 0.5 ? 1 : -1;
     slot.sprite
@@ -2646,6 +2865,29 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (activeEnemyCount === 0 && !this.boss.active) {
+      if (!this.waveRewardGranted) {
+        this.waveRewardGranted = true;
+        const stats = this.getCurrentPlayerStats();
+        const waveBonus = calculateWaveClearScrapBonus(this.wave, stats.scrapMultiplier);
+        this.scrapEarned += waveBonus;
+        this.score += waveBonus * 5;
+        this.spawnFloatingText(this.playerX, this.playerY - 30, `+${waveBonus} WAVE SCRAP`, '#fbbf24');
+        this.pushHudSnapshot();
+      }
+
+      this.waveClearDelay += dt;
+
+      if (!this.endOfWaveMutationResolved && this.pendingMutations > 0 && this.waveClearDelay >= 0.65) {
+        if (this.presentNextPendingMutation()) {
+          return;
+        }
+        this.endOfWaveMutationResolved = true;
+      }
+
+      if (this.pendingMutations > 0) {
+        return;
+      }
+
       const nextCfg = getWaveConfig(this.wave + 1, this.mode);
       if (nextCfg.regionId !== this.regionId) {
         if (!this.portalActive) {
@@ -2658,14 +2900,12 @@ export class GameScene extends Phaser.Scene {
           Math.hypot(this.playerX - this.layout.portalPoint.x, this.playerY - this.layout.portalPoint.y) <=
           34
         ) {
-          this.startWave(this.wave + 1);
-        }
-      } else {
-        this.waveClearDelay += dt;
-        if (this.waveClearDelay >= 1.35) {
           this.waveClearDelay = 0;
           this.startWave(this.wave + 1);
         }
+      } else if (this.waveClearDelay >= 1.35) {
+        this.waveClearDelay = 0;
+        this.startWave(this.wave + 1);
       }
     }
   }
@@ -2845,19 +3085,43 @@ export class GameScene extends Phaser.Scene {
     );
   }
 
-  private gainXp(amount: number): void {
-    this.xp += amount;
-    if (this.xp >= this.xpToNext) {
-      this.xp -= this.xpToNext;
-      this.level += 1;
-      this.xpToNext = getXpThreshold(this.level);
-      this.audio.playLevelUp();
+  public grantXp(amount: number): void {
+    this.gainXp(amount);
+    this.pushHudSnapshot();
+  }
 
-      const choices = rollMutationChoices(this.mutations, 3);
-      if (choices.length > 0) {
-        this.setPaused(true);
-        this.callbacks.onMutationChoice(choices);
-      }
+  public clearWaveForTest(): void {
+    this.waveEnemiesToSpawn = 0;
+    for (const e of this.enemies) {
+      if (!e.active) continue;
+      e.active = false;
+      e.sprite.setVisible(false);
+      e.shadow.setVisible(false);
+      e.telegraphGfx.setVisible(false);
+    }
+    if (this.boss.active) {
+      this.boss.active = false;
+      this.boss.sprite.setVisible(false);
+      this.boss.shadow.setVisible(false);
+      this.boss.telegraphGfx.setVisible(false);
+    }
+    this.pushHudSnapshot();
+  }
+
+  private gainXp(amount: number): void {
+    const res = advanceMutationCharge(this.xp, this.level, this.xpToNext, amount);
+    this.xp = res.xp;
+    this.level = res.level;
+    this.xpToNext = res.xpToNext;
+
+    if (res.gainedCharges > 0) {
+      this.pendingMutations += res.gainedCharges;
+      this.audio.playLevelUp();
+      this.spawnFloatingText(this.playerX, this.playerY - 26, 'MUTATION READY!', '#76ff3a');
+      this.showBanner(
+        `MUTATION CHARGE READY (${this.pendingMutations}) — CLEAR WAVE TO EVOLVE`,
+        2.1,
+      );
     }
   }
 
@@ -3172,6 +3436,7 @@ export class GameScene extends Phaser.Scene {
       xp: Math.round(this.xp),
       xpToNext: this.xpToNext,
       level: this.level,
+      pendingMutations: this.pendingMutations,
       wave: this.wave,
       regionId: this.regionId,
       regionName: REGIONS[this.regionId].name,

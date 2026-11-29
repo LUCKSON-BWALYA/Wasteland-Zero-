@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { REGIONS } from '../data/regions';
+import { computeWeaponTransform } from '../rendering/WeaponAttachment';
 import { generateArenaLayout } from '../systems/rules';
 
 export class MenuBackgroundScene extends Phaser.Scene {
@@ -81,6 +82,19 @@ export class MenuBackgroundScene extends Phaser.Scene {
     this.add.image(layout.playerSpawn.x, layout.playerSpawn.y + 13, 'fx_shadow').setDepth(3);
     const hero = this.add.sprite(layout.playerSpawn.x, layout.playerSpawn.y, 'sheet_char_raven').setDepth(4);
     hero.play('anim_raven_idle');
+    const wx = computeWeaponTransform({
+      playerX: layout.playerSpawn.x,
+      playerY: layout.playerSpawn.y,
+      aimAngle: -0.15,
+      characterId: 'raven',
+      weaponId: 'revolver',
+      animState: 'idle',
+    });
+    this.add
+      .image(wx.x, wx.y, 'weapon_revolver')
+      .setOrigin(wx.originX, wx.originY)
+      .setRotation(wx.rotation)
+      .setDepth(5);
 
     // Ambient wasteland dust & embers
     for (let i = 0; i < 44; i++) {

@@ -1,6 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { MUTATIONS } from '../game/data/mutations';
 import { RARITY_MULTIPLIERS } from '../game/data/weapons';
-import type { HUDStateSnapshot } from '../game/types';
+import { renderMutationArtworkDataUrl } from '../game/rendering/MutationSprites';
+import { renderWeaponPortraitDataUrl } from '../game/rendering/WeaponSprites';
+import type { HUDStateSnapshot, MutationId } from '../game/types';
 
 interface HUDProps {
   hud: HUDStateSnapshot;
@@ -50,6 +53,17 @@ export function HUD({
   const w0 = hud.weapons[0];
   const w1 = hud.weapons[1];
   const activeWeapon = hud.activeSlot === 0 ? w0 : w1 ?? w0;
+  const activeWeaponIcon = useMemo(
+    () => renderWeaponPortraitDataUrl(activeWeapon.id, 2),
+    [activeWeapon.id],
+  );
+  const activeMutations = useMemo(
+    () =>
+      (Object.entries(hud.mutations) as Array<[MutationId, number]>).filter(
+        ([, count]) => count > 0,
+      ),
+    [hud.mutations],
+  );
 
   return (
     <div className="fixed inset-0 pointer-events-none safe-area-pad z-20 flex flex-col justify-between p-3 sm:p-4">
@@ -100,17 +114,63 @@ export function HUD({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 mt-1">
-            <span className="font-mono-num text-[10px] sm:text-[11px] font-semibold text-[#76ff3a]">
-              LVL {hud.level}
-            </span>
-            <div className="flex-1 h-1.5 bg-[#090b0c] rounded-xs overflow-hidden">
+          <div className="mt-1.5">
+            <div className="flex items-center justify-between gap-2 mb-0.5">
+              <span className="font-mono-num text-[10px] sm:text-[11px] font-semibold text-[#76ff3a]">
+                MUTATE · LVL {hud.level}
+              </span>
+              {hud.pendingMutations > 0 ? (
+                <span className="font-mono-num text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#76ff3a]/20 border border-[#76ff3a]/60 text-[#bef264] animate-pulse">
+                  {hud.pendingMutations} READY
+                </span>
+              ) : (
+                <span className="font-mono-num text-[10px] text-[#9ca8a3]">
+                  {hud.xp}/{hud.xpToNext}
+                </span>
+              )}
+            </div>
+            <div className="w-full h-2 bg-[#090b0c] border border-white/10 rounded-xs overflow-hidden">
               <div
-                className="h-full bg-[#38bdf8] transition-all duration-150"
-                style={{ width: `${xpPct}%` }}
+                className={`h-full transition-all duration-150 ${
+                  hud.pendingMutations > 0 ? 'bg-[#76ff3a]' : 'bg-[#38bdf8]'
+                }`}
+                style={{ width: `${hud.pendingMutations > 0 ? 100 : xpPct}%` }}
               />
             </div>
           </div>
+
+          {activeMutations.length > 0 && (
+            <div
+              className="flex flex-wrap items-center gap-1 mt-1.5 pt-1 border-t border-white/10"
+              aria-label="Active mutations"
+            >
+              {activeMutations.map(([mutId, stacks]) => {
+                const def = MUTATIONS[mutId];
+                const icon = renderMutationArtworkDataUrl(mutId, 2);
+                return (
+                  <div
+                    key={mutId}
+                    title={`${def.name} (Rank ${stacks}/${def.maxStacks})`}
+                    className="relative w-6 h-6 bg-[#090b0c] border border-white/15 rounded flex items-center justify-center"
+                  >
+                    {icon && (
+                      <img
+                        src={icon}
+                        alt={def.name}
+                        className="w-4 h-4 object-contain"
+                        style={{ imageRendering: 'pixelated' }}
+                      />
+                    )}
+                    {stacks > 1 && (
+                      <span className="absolute -bottom-1 -right-1 px-0.5 bg-[#090b0c] text-[9px] font-mono-num font-bold text-[#76ff3a] leading-none">
+                        {stacks}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Top-Center: Boss Bar or Wave/Sector Banner (drops just below corners on tight screens) */}
@@ -244,31 +304,43 @@ export function HUD({
               onSwitchWeapon();
             }}
             aria-label="Switch active weapon"
-            className="text-left cursor-pointer"
+            className="flex items-center gap-2.5 text-left cursor-pointer"
           >
-            <div className="flex items-center gap-2">
-              <span
-                className="w-2 h-2 rounded-xs shrink-0"
-                style={{ backgroundColor: RARITY_MULTIPLIERS[activeWeapon.rarity].color }}
-              />
-              <span className="font-display text-sm sm:text-base font-bold text-[#f4f7f5] whitespace-nowrap">
-                {activeWeapon.name}
-              </span>
-              {w1 && (
-                <span className="font-mono-num text-[11px] text-[#9ca8a3]">
-                  [Q {hud.activeSlot + 1}/2]
+            {activeWeaponIcon && (
+              <div className="w-12 h-6 sm:w-14 sm:h-7 shrink-0 bg-[#0d1113] border border-white/10 rounded flex items-center justify-center overflow-hidden">
+                <img
+                  src={activeWeaponIcon}
+                  alt={activeWeapon.name}
+                  className="w-11 h-5 sm:w-12 sm:h-5 object-contain"
+                  style={{ imageRendering: 'pixelated' }}
+                />
+              </div>
+            )}
+            <div>
+              <div className="flex items-center gap-2">
+                <span
+                  className="w-2 h-2 rounded-xs shrink-0"
+                  style={{ backgroundColor: RARITY_MULTIPLIERS[activeWeapon.rarity].color }}
+                />
+                <span className="font-display text-sm sm:text-base font-bold text-[#f4f7f5] whitespace-nowrap">
+                  {activeWeapon.name}
                 </span>
-              )}
-            </div>
-            <div className="flex items-center gap-3 mt-0.5">
-              <span className="font-mono-num text-sm font-bold text-[#fef08a]">
-                {activeWeapon.reloading
-                  ? `RELOADING ${Math.round(activeWeapon.reloadProgress * 100)}%`
-                  : `${activeWeapon.magAmmo} / ${activeWeapon.reserveAmmo}`}
-              </span>
-              <span className="text-[11px] text-[#9ca8a3] hidden sm:inline">
-                {activeWeapon.role}
-              </span>
+                {w1 && (
+                  <span className="font-mono-num text-[11px] text-[#9ca8a3]">
+                    [Q {hud.activeSlot + 1}/2]
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-3 mt-0.5">
+                <span className="font-mono-num text-sm font-bold text-[#fef08a]">
+                  {activeWeapon.reloading
+                    ? `RELOADING ${Math.round(activeWeapon.reloadProgress * 100)}%`
+                    : `${activeWeapon.magAmmo} / ${activeWeapon.reserveAmmo}`}
+                </span>
+                <span className="text-[11px] text-[#9ca8a3] hidden sm:inline">
+                  {activeWeapon.role}
+                </span>
+              </div>
             </div>
           </button>
 

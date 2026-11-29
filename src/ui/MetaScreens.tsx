@@ -7,7 +7,8 @@ import {
 } from '../game/data/characters';
 import { WEAPON_LIST } from '../game/data/weapons';
 import { renderCharacterPortraitDataUrl } from '../game/rendering/CharacterSprites';
-import { PERMANENT_UPGRADES } from '../game/systems/SaveSystem';
+import { renderWeaponPortraitDataUrl } from '../game/rendering/WeaponSprites';
+import { getPermanentUpgradeCost, PERMANENT_UPGRADES } from '../game/systems/SaveSystem';
 import type {
   CharacterId,
   ControlSettings,
@@ -55,6 +56,14 @@ export function MetaModal({
       for (const v of getVariantsForCharacter(c.id)) {
         map[v.id] = renderCharacterPortraitDataUrl(c.id, v.id, 4);
       }
+    }
+    return map;
+  }, []);
+
+  const weaponPortraits = useMemo(() => {
+    const map: Partial<Record<WeaponId, string>> = {};
+    for (const w of WEAPON_LIST) {
+      map[w.id] = renderWeaponPortraitDataUrl(w.id, 3);
     }
     return map;
   }, []);
@@ -371,13 +380,25 @@ export function MetaModal({
                     className="bg-[#171d20] border border-white/12 rounded-md p-4 flex flex-col justify-between"
                   >
                     <div>
-                      <div className="flex items-baseline justify-between gap-2">
-                        <h3 className="font-display text-xl font-bold text-[#f4f7f5]">
-                          {w.name}
-                        </h3>
-                        <span className="text-xs text-[#9ca8a3]">{w.role}</span>
+                      <div className="flex items-center gap-3">
+                        <div className="w-20 h-10 shrink-0 bg-[#111517] border border-white/10 rounded-md flex items-center justify-center overflow-hidden">
+                          {weaponPortraits[w.id] && (
+                            <img
+                              src={weaponPortraits[w.id]}
+                              alt={`${w.name} pixel sprite`}
+                              className="w-18 h-8 object-contain"
+                              style={{ imageRendering: 'pixelated' }}
+                            />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h3 className="font-display text-lg sm:text-xl font-bold text-[#f4f7f5] truncate">
+                            {w.name}
+                          </h3>
+                          <span className="text-xs text-[#9ca8a3] block truncate">{w.role}</span>
+                        </div>
                       </div>
-                      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs font-mono-num text-[#cbd5e1] mt-2.5">
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs font-mono-num text-[#cbd5e1] mt-3">
                         <span>DMG: {w.damage}{w.pellets > 1 ? ` x${w.pellets}` : ''}</span>
                         <span>ROF: {w.fireRate}/s</span>
                         <span>MAG: {w.magSize}</span>
@@ -411,45 +432,70 @@ export function MetaModal({
           )}
 
           {activeModal === 'upgrades' && (
-            <div className="space-y-3">
-              {PERMANENT_UPGRADES.map((u) => {
-                const rank = saveData.permanentUpgrades[u.id];
-                const maxed = rank >= u.maxLevel;
-                const cost = u.baseCost + rank * u.costStep;
-                const canAfford = !maxed && saveData.scrap >= cost;
-                return (
-                  <div
-                    key={u.id}
-                    className="bg-[#171d20] border border-white/12 rounded-md p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div>
-                      <div className="flex items-baseline gap-3">
-                        <h3 className="font-display text-xl font-bold text-[#f4f7f5]">
-                          {u.name}
-                        </h3>
-                        <span className="font-mono-num text-xs text-[#76ff3a]">
-                          Rank {rank}/{u.maxLevel}
-                        </span>
-                      </div>
-                      <p className="text-sm text-[#9ca8a3] mt-0.5">{u.desc}</p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={!canAfford}
-                      onClick={() => onBuyUpgrade(u.id)}
-                      className={`py-2 px-4 rounded-md text-sm font-bold shrink-0 ${
-                        maxed
-                          ? 'bg-[#1c2326] text-[#76ff3a] cursor-default'
-                          : canAfford
-                            ? 'bg-[#f59e0b] hover:bg-[#fbbf24] text-[#090b0c] cursor-pointer'
-                            : 'bg-[#1c2326] text-[#64748b] cursor-not-allowed'
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#151b1e] border border-white/10 rounded-md px-3.5 py-2.5 text-xs text-[#b7c2bd]">
+                <span>Permanent field enhancements apply to all 10 survivors across every run.</span>
+                <span className="font-mono-num text-[#fbbf24] font-semibold">
+                  Earned via kills, crates, wave clears & bosses
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {PERMANENT_UPGRADES.map((u) => {
+                  const rank = saveData.permanentUpgrades[u.id] ?? 0;
+                  const maxed = rank >= u.maxLevel;
+                  const cost = getPermanentUpgradeCost(u, rank);
+                  const canAfford = !maxed && saveData.scrap >= cost;
+                  return (
+                    <div
+                      key={u.id}
+                      className={`bg-[#171d20] border rounded-md p-4 flex flex-col justify-between gap-3 ${
+                        maxed ? 'border-[#76ff3a]/40' : 'border-white/12'
                       }`}
                     >
-                      {maxed ? 'Maxed' : `Upgrade (${cost} Scrap)`}
-                    </button>
-                  </div>
-                );
-              })}
+                      <div>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <h3 className="font-display text-lg sm:text-xl font-bold text-[#f4f7f5]">
+                            {u.name}
+                          </h3>
+                          <span className="font-mono-num text-xs font-semibold text-[#76ff3a] shrink-0">
+                            Rank {rank}/{u.maxLevel}
+                          </span>
+                        </div>
+                        <p className="text-xs sm:text-sm text-[#9ca8a3] mt-1">{u.desc}</p>
+                        <div className="flex items-center gap-1.5 mt-2.5" aria-label={`Rank ${rank} of ${u.maxLevel}`}>
+                          {Array.from({ length: u.maxLevel }, (_, idx) => (
+                            <span
+                              key={idx}
+                              className={`h-1.5 flex-1 rounded-xs ${
+                                idx < rank ? 'bg-[#76ff3a]' : 'bg-[#0b0e10] border border-white/10'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/10">
+                        <span className="font-mono-num text-[11px] text-[#cbd5e1]">
+                          {u.statSummary}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={!canAfford}
+                          onClick={() => onBuyUpgrade(u.id)}
+                          className={`py-1.5 px-3.5 rounded-md text-xs font-bold shrink-0 ${
+                            maxed
+                              ? 'bg-[#1c2326] text-[#76ff3a] cursor-default'
+                              : canAfford
+                                ? 'bg-[#f59e0b] hover:bg-[#fbbf24] text-[#090b0c] cursor-pointer'
+                                : 'bg-[#1c2326] text-[#64748b] cursor-not-allowed'
+                          }`}
+                        >
+                          {maxed ? 'Maxed' : `Upgrade (${cost} Scrap)`}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 

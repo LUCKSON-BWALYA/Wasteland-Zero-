@@ -53,6 +53,7 @@ export interface CharacterVariantDef {
 }
 
 export type WeaponId =
+  | 'pistol'
   | 'revolver'
   | 'shotgun'
   | 'assault_rifle'
@@ -60,7 +61,13 @@ export type WeaponId =
   | 'sniper_rifle'
   | 'rocket_launcher'
   | 'flamethrower'
-  | 'energy_cannon';
+  | 'plasma_rifle'
+  | 'laser_shotgun'
+  | 'tesla_cannon'
+  | 'railgun'
+  | 'cryo_blaster'
+  | 'energy_cannon'
+  | 'void_splitter';
 
 export type WeaponRarity =
   | 'common'
@@ -103,7 +110,10 @@ export type MutationId =
 export type PermanentUpgradeId =
   | 'hull_plating'
   | 'weapon_calibration'
+  | 'rapid_holster'
   | 'field_boots'
+  | 'reactor_capacitor'
+  | 'nano_armor'
   | 'salvage_magnet'
   | 'reserve_ammo';
 
@@ -144,6 +154,13 @@ export interface WeaponDef {
   explosiveRadius?: number;
   isFlame?: boolean;
   isEnergy?: boolean;
+  isCryo?: boolean;
+  isTesla?: boolean;
+  isLaser?: boolean;
+  isRail?: boolean;
+  isExperimental?: boolean;
+  chainCount?: number;
+  slowDuration?: number;
   color: string;
   unlockCost: number;
 }
@@ -203,6 +220,7 @@ export interface BossDef {
 export interface MutationDef {
   id: MutationId;
   name: string;
+  category: 'Combat' | 'Survival' | 'Utility';
   summary: string;
   maxStacks: number;
   accentColor: string;
@@ -239,7 +257,10 @@ export interface ControlSettings {
 export interface PermanentUpgradesState {
   hull_plating: number;
   weapon_calibration: number;
+  rapid_holster: number;
   field_boots: number;
+  reactor_capacitor: number;
+  nano_armor: number;
   salvage_magnet: number;
   reserve_ammo: number;
 }
@@ -298,6 +319,7 @@ export interface HUDStateSnapshot {
   xp: number;
   xpToNext: number;
   level: number;
+  pendingMutations: number;
   wave: number;
   regionId: RegionId;
   regionName: string;

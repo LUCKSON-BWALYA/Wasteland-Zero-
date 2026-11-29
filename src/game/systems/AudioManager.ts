@@ -101,6 +101,10 @@ export class AudioManager {
     this.unlock();
     const jitter = 0.92 + Math.random() * 0.16;
     switch (weaponId) {
+      case 'pistol':
+        this.playTone(380 * jitter, 115, 0.075, 'triangle', 0.18);
+        this.playNoise(0.045, 2100, 0.14);
+        break;
       case 'revolver':
         this.playTone(320 * jitter, 90, 0.09, 'sawtooth', 0.22);
         this.playNoise(0.06, 1800, 0.16);
@@ -128,9 +132,33 @@ export class AudioManager {
       case 'flamethrower':
         this.playNoise(0.08, 950, 0.12);
         break;
+      case 'plasma_rifle':
+        this.playTone(560 * jitter, 220, 0.1, 'sawtooth', 0.16);
+        this.playTone(280 * jitter, 140, 0.09, 'sine', 0.12);
+        break;
+      case 'laser_shotgun':
+        this.playTone(840 * jitter, 210, 0.13, 'sawtooth', 0.19);
+        this.playNoise(0.09, 2800, 0.16);
+        break;
+      case 'cryo_blaster':
+        this.playTone(720 * jitter, 340, 0.11, 'triangle', 0.16);
+        this.playNoise(0.08, 3400, 0.11);
+        break;
       case 'energy_cannon':
         this.playTone(680 * jitter, 190, 0.14, 'sine', 0.22);
         this.playTone(340 * jitter, 120, 0.12, 'sawtooth', 0.1);
+        break;
+      case 'tesla_cannon':
+        this.playTone(940 * jitter, 260, 0.12, 'square', 0.15);
+        this.playNoise(0.08, 4200, 0.14);
+        break;
+      case 'railgun':
+        this.playTone(980 * jitter, 95, 0.24, 'sawtooth', 0.24);
+        this.playNoise(0.14, 3600, 0.22);
+        break;
+      case 'void_splitter':
+        this.playTone(480 * jitter, 160, 0.16, 'sine', 0.2);
+        this.playTone(240 * jitter, 520, 0.14, 'triangle', 0.12);
         break;
     }
   }
