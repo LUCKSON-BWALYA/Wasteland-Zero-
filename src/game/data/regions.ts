@@ -1,4 +1,4 @@
-import type { RegionDef, RegionId } from '../types';
+import type { ArenaThemeId, RegionDef, RegionId, SecretArenaId } from '../types';
 
 export const REGIONS: Record<RegionId, RegionDef> = {
   dustlands: {
@@ -58,6 +58,96 @@ export const REGIONS: Record<RegionId, RegionDef> = {
     bossId: 'the_reactor',
   },
 };
+
+export const SECRET_REGION_THEMES: Record<SecretArenaId, RegionDef> = {
+  forgotten_bunker: {
+    id: 'forgotten_bunker',
+    name: 'THE FORGOTTEN BUNKER',
+    subtitle: 'Concealed Pre-War Military Vault',
+    floorPrimary: '#1d211b',
+    floorSecondary: '#262c23',
+    wallColor: '#3f4739',
+    wallHighlight: '#627058',
+    hazardType: 'rad_vent',
+    hazardColor: '#f59e0b',
+    ambientTint: '#121510',
+    enemyPool: ['bunker_trooper', 'scavenger', 'drone'],
+    bossId: 'bunker_commander',
+  },
+  toxic_nest: {
+    id: 'toxic_nest',
+    name: 'THE TOXIC NEST',
+    subtitle: 'Subterranean Mutant Breeding Pit',
+    floorPrimary: '#111d14',
+    floorSecondary: '#182b1d',
+    wallColor: '#25422c',
+    wallHighlight: '#3d6946',
+    hazardType: 'acid_pool',
+    hazardColor: '#a3e635',
+    ambientTint: '#09140b',
+    enemyPool: ['brood_mite', 'spitter', 'exploder'],
+    bossId: 'brood_alpha',
+  },
+  blacksite: {
+    id: 'blacksite',
+    name: 'THE BLACKSITE',
+    subtitle: 'Classified Robotics & Weapons Lab',
+    floorPrimary: '#121922',
+    floorSecondary: '#192432',
+    wallColor: '#2a384b',
+    wallHighlight: '#475f7d',
+    hazardType: 'shock_pylon',
+    hazardColor: '#38bdf8',
+    ambientTint: '#090f17',
+    enemyPool: ['security_mech', 'drone', 'elite'],
+    bossId: 'aegis_prototype',
+  },
+  sunken_reactor: {
+    id: 'sunken_reactor',
+    name: 'THE SUNKEN REACTOR',
+    subtitle: 'Flooded Sub-Level Core Chamber',
+    floorPrimary: '#101c20',
+    floorSecondary: '#16272e',
+    wallColor: '#23424c',
+    wallHighlight: '#386878',
+    hazardType: 'plasma_fissure',
+    hazardColor: '#22d3ee',
+    ambientTint: '#081216',
+    enemyPool: ['reactor_wraith', 'security_mech', 'exploder'],
+    bossId: 'core_leviathan',
+  },
+  void_chamber: {
+    id: 'void_chamber',
+    name: 'THE VOID CHAMBER',
+    subtitle: 'Fractured Singularity Dimension',
+    floorPrimary: '#130e1d',
+    floorSecondary: '#1d142e',
+    wallColor: '#362152',
+    wallHighlight: '#6b3fa0',
+    hazardType: 'void_rift',
+    hazardColor: '#c084fc',
+    ambientTint: '#0a0612',
+    enemyPool: ['void_stalker', 'reactor_wraith', 'security_mech', 'elite'],
+    bossId: 'void_harbinger',
+  },
+};
+
+export const ARENA_THEMES: Record<ArenaThemeId, RegionDef> = {
+  ...REGIONS,
+  ...SECRET_REGION_THEMES,
+};
+
+export const ALL_ARENA_THEME_ORDER: ArenaThemeId[] = [
+  'dustlands',
+  'toxic_marsh',
+  'iron_ruins',
+  'reactor_core',
+  'forgotten_bunker',
+  'toxic_nest',
+  'blacksite',
+  'sunken_reactor',
+  'void_chamber',
+];
 
 export const REGION_ORDER: RegionId[] = [
   'dustlands',

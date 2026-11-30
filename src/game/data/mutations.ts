@@ -83,6 +83,46 @@ export const MUTATIONS: Record<MutationId, MutationDef> = {
     maxStacks: 3,
     accentColor: '#a78bfa',
   },
+  cryo_mastery: {
+    id: 'cryo_mastery',
+    name: 'Cryo Mastery',
+    category: 'Combat',
+    summary: '+35% freeze buildup and +40% Cryogenic Shatter blast damage.',
+    maxStacks: 2,
+    accentColor: '#38bdf8',
+  },
+  volatile_blood: {
+    id: 'volatile_blood',
+    name: 'Volatile Blood',
+    category: 'Combat',
+    summary: 'Taking hits or triggering reactions vents incendiary shrapnel.',
+    maxStacks: 2,
+    accentColor: '#f97316',
+  },
+  conductive_skin: {
+    id: 'conductive_skin',
+    name: 'Conductive Skin',
+    category: 'Utility',
+    summary: '+2 electric chain hops, +25% burst radius, and 35% shock resist.',
+    maxStacks: 2,
+    accentColor: '#60a5fa',
+  },
+  toxic_metabolism: {
+    id: 'toxic_metabolism',
+    name: 'Toxic Metabolism',
+    category: 'Survival',
+    summary: '+30% poison/acid potency, +35% toxic resist, heal on Toxic Ignition.',
+    maxStacks: 2,
+    accentColor: '#4ade80',
+  },
+  nuclear_resonance: {
+    id: 'nuclear_resonance',
+    name: 'Nuclear Resonance',
+    category: 'Combat',
+    summary: 'Energy hits irradiate foes and amplify Radioactive Mutation bursts.',
+    maxStacks: 2,
+    accentColor: '#84cc16',
+  },
 };
 
 export const MUTATION_LIST: MutationDef[] = Object.values(MUTATIONS);

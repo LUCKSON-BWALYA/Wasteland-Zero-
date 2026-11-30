@@ -9,6 +9,7 @@ import { WEAPON_LIST } from '../game/data/weapons';
 import { renderCharacterPortraitDataUrl } from '../game/rendering/CharacterSprites';
 import { renderWeaponPortraitDataUrl } from '../game/rendering/WeaponSprites';
 import { getPermanentUpgradeCost, PERMANENT_UPGRADES } from '../game/systems/SaveSystem';
+import { CodexDashboard } from './CodexDashboard';
 import type {
   CharacterId,
   ControlSettings,
@@ -30,6 +31,7 @@ interface MetaModalProps {
   onUnlockWeapon: (id: WeaponId) => void;
   onBuyUpgrade: (id: PermanentUpgradeId) => void;
   onUpdateSettings: (partial: Partial<ControlSettings>) => void;
+  onResetControls: () => void;
   onResetSave: () => void;
 }
 
@@ -45,6 +47,7 @@ export function MetaModal({
   onUnlockWeapon,
   onBuyUpgrade,
   onUpdateSettings,
+  onResetControls,
   onResetSave,
 }: MetaModalProps) {
   const [confirmReset, setConfirmReset] = useState(false);
@@ -73,6 +76,7 @@ export function MetaModal({
     characters: 'SURVIVOR ROSTER',
     armory: 'WASTELAND ARMORY',
     upgrades: 'FIELD UPGRADES',
+    codex: 'WASTELAND CODEX',
     statistics: 'COMBAT RECORD',
     settings: 'CONTROLS & AUDIO',
   };
@@ -661,6 +665,8 @@ export function MetaModal({
             );
           })()}
 
+          {activeModal === 'codex' && <CodexDashboard saveData={saveData} />}
+
           {activeModal === 'statistics' && (
             <div className="space-y-5">
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 font-mono-num">
@@ -741,120 +747,372 @@ export function MetaModal({
           )}
 
           {activeModal === 'settings' && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="bg-[#171d20] border border-white/12 rounded-md p-4 flex items-center justify-between gap-3 cursor-pointer">
+            <div className="space-y-5" data-testid="settings-panel">
+              {/* CONTROLS SECTION */}
+              <section
+                aria-label="Controls"
+                data-testid="settings-controls-section"
+                className="space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-2.5">
                   <div>
-                    <div className="text-sm font-semibold text-[#f4f7f5]">Auto-Fire</div>
-                    <div className="text-xs text-[#9ca8a3]">
-                      Automatically target and shoot nearby hostiles
+                    <h3 className="font-display text-xl font-bold text-[#f4f7f5]">
+                      CONTROLS &amp; HUD
+                    </h3>
+                    <p className="text-xs text-[#9ca8a3]">
+                      Configure desktop bindings, touch layout, HUD scale, and interface visibility.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="restore-default-controls-btn"
+                    onClick={onResetControls}
+                    className="px-3 py-1.5 bg-[#1b2226] hover:bg-[#242e33] border border-white/15 rounded-md text-xs font-semibold text-[#e8ecea] transition-colors cursor-pointer"
+                  >
+                    Restore Default Controls
+                  </button>
+                </div>
+
+                {/* Interface Mode & HUD Customization */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  <div className="bg-[#171d20] border border-white/12 rounded-md p-3.5">
+                    <div className="text-sm font-semibold text-[#f4f7f5] mb-1">
+                      Interface Mode
+                    </div>
+                    <div className="text-xs text-[#9ca8a3] mb-2.5">
+                      Auto-detect input device or force Desktop / Mobile HUD.
+                    </div>
+                    <div className="flex gap-1.5">
+                      {(
+                        [
+                          ['auto', 'Auto'],
+                          ['desktop', 'Desktop'],
+                          ['mobile', 'Mobile'],
+                        ] as const
+                      ).map(([modeId, label]) => (
+                        <button
+                          key={modeId}
+                          type="button"
+                          onClick={() => onUpdateSettings({ controlMode: modeId })}
+                          className={`flex-1 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                            saveData.settings.controlMode === modeId
+                              ? 'bg-[#76ff3a] text-[#090b0c]'
+                              : 'bg-[#111517] text-[#9ca8a3] hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={saveData.settings.autoFire}
-                    onChange={(e) => onUpdateSettings({ autoFire: e.target.checked })}
-                    className="w-5 h-5 accent-[#76ff3a]"
-                  />
-                </label>
 
-                <label className="bg-[#171d20] border border-white/12 rounded-md p-4 flex items-center justify-between gap-3 cursor-pointer">
-                  <div>
-                    <div className="text-sm font-semibold text-[#f4f7f5]">Swap Sticks</div>
-                    <div className="text-xs text-[#9ca8a3]">
-                      Flip movement and aiming sides on touchscreens
+                  <div className="bg-[#171d20] border border-white/12 rounded-md p-3.5">
+                    <div className="text-sm font-semibold text-[#f4f7f5] mb-1">
+                      HUD Visibility
+                    </div>
+                    <div className="text-xs text-[#9ca8a3] mb-2.5">
+                      Control tactical detail density during combat.
+                    </div>
+                    <div className="flex gap-1.5">
+                      {(
+                        [
+                          ['full', 'Full'],
+                          ['compact', 'Compact'],
+                          ['minimal', 'Minimal'],
+                        ] as const
+                      ).map(([visId, label]) => (
+                        <button
+                          key={visId}
+                          type="button"
+                          onClick={() => onUpdateSettings({ hudVisibility: visId })}
+                          className={`flex-1 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                            saveData.settings.hudVisibility === visId
+                              ? 'bg-[#76ff3a] text-[#090b0c]'
+                              : 'bg-[#111517] text-[#9ca8a3] hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={saveData.settings.swapSticks}
-                    onChange={(e) => onUpdateSettings({ swapSticks: e.target.checked })}
-                    className="w-5 h-5 accent-[#76ff3a]"
-                  />
-                </label>
 
-                <div className="bg-[#171d20] border border-white/12 rounded-md p-4">
-                  <div className="text-sm font-semibold text-[#f4f7f5] mb-2">
-                    Touch Controls Visibility
+                  <div className="bg-[#171d20] border border-white/12 rounded-md p-3.5">
+                    <div className="flex justify-between text-sm font-semibold text-[#f4f7f5] mb-2">
+                      <span>HUD Scale</span>
+                      <span className="font-mono-num text-[#76ff3a]">
+                        {Math.round(saveData.settings.hudScale * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="HUD Scale"
+                      min="0.75"
+                      max="1.25"
+                      step="0.05"
+                      value={saveData.settings.hudScale}
+                      onChange={(e) =>
+                        onUpdateSettings({ hudScale: parseFloat(e.target.value) })
+                      }
+                      className="w-full accent-[#76ff3a]"
+                    />
                   </div>
-                  <div className="flex gap-1.5">
-                    {(['auto', 'always', 'off'] as const).map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => onUpdateSettings({ showTouchControls: opt })}
-                        className={`flex-1 py-1.5 text-xs font-semibold rounded-md capitalize cursor-pointer ${
-                          saveData.settings.showTouchControls === opt
-                            ? 'bg-[#76ff3a] text-[#090b0c]'
-                            : 'bg-[#111517] text-[#9ca8a3] hover:text-white'
-                        }`}
+
+                  <div className="bg-[#171d20] border border-white/12 rounded-md p-3.5 flex flex-col justify-between gap-2.5">
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div>
+                        <div className="text-sm font-semibold text-[#f4f7f5]">
+                          Show Wave Objective
+                        </div>
+                        <div className="text-xs text-[#9ca8a3]">
+                          Display optional wave challenge hint in top-right HUD
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={saveData.settings.showWaveObjective}
+                        onChange={(e) =>
+                          onUpdateSettings({ showWaveObjective: e.target.checked })
+                        }
+                        className="w-4.5 h-4.5 accent-[#76ff3a]"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-3 cursor-pointer border-t border-white/8 pt-2">
+                      <div>
+                        <div className="text-sm font-semibold text-[#f4f7f5]">
+                          Show Combat Telemetry
+                        </div>
+                        <div className="text-xs text-[#9ca8a3]">
+                          Display kills, timer, score, and remaining hostiles
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={saveData.settings.showCombatStats}
+                        onChange={(e) =>
+                          onUpdateSettings({ showCombatStats: e.target.checked })
+                        }
+                        className="w-4.5 h-4.5 accent-[#76ff3a]"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {/* Desktop Key Bindings & Mouse Controls Reference */}
+                <div className="bg-[#151b1e] border border-white/12 rounded-md p-4 space-y-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h4 className="font-display text-base font-bold text-[#f4f7f5]">
+                      DESKTOP KEYBOARD &amp; MOUSE BINDINGS
+                    </h4>
+                    <span className="text-[11px] font-mono-num text-[#9ca8a3]">
+                      Context menu suppressed during active combat
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                    {(
+                      [
+                        ['W / A / S / D', 'Move (normalized 8-way)'],
+                        ['Mouse Move', 'Aim toward cursor'],
+                        ['Left Click (Hold)', 'Shoot / Continuous fire'],
+                        ['Right Click', 'Activate Special Ability'],
+                        ['Space', 'Dash (cooldown-based)'],
+                        ['R', 'Reload weapon'],
+                        ['1 / 2', 'Select Primary / Secondary'],
+                        ['Scroll Up / Down', 'Switch weapons'],
+                        ['P / Esc · M', 'Pause game · Mute audio'],
+                      ] as const
+                    ).map(([binding, action]) => (
+                      <div
+                        key={binding}
+                        className="flex items-center justify-between gap-2 bg-[#111517] border border-white/8 rounded px-2.5 py-1.5"
                       >
-                        {opt}
-                      </button>
+                        <span className="font-mono-num font-bold text-[#76ff3a] shrink-0">
+                          {binding}
+                        </span>
+                        <span className="text-[#cbd5e1] text-right truncate">{action}</span>
+                      </div>
                     ))}
                   </div>
                 </div>
 
-                <div className="bg-[#171d20] border border-white/12 rounded-md p-4">
-                  <div className="flex justify-between text-sm font-semibold text-[#f4f7f5] mb-2">
-                    <span>Joystick Sensitivity</span>
-                    <span className="font-mono-num text-[#76ff3a]">
-                      {saveData.settings.joystickSensitivity.toFixed(1)}x
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0.5"
-                    max="2.0"
-                    step="0.1"
-                    value={saveData.settings.joystickSensitivity}
-                    onChange={(e) =>
-                      onUpdateSettings({ joystickSensitivity: parseFloat(e.target.value) })
-                    }
-                    className="w-full accent-[#76ff3a]"
-                  />
-                </div>
+                {/* Mobile Control Layout Preferences */}
+                <div className="bg-[#151b1e] border border-white/12 rounded-md p-4 space-y-3">
+                  <h4 className="font-display text-base font-bold text-[#f4f7f5]">
+                    MOBILE TOUCH CONTROLS
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div className="bg-[#171d20] border border-white/10 rounded-md p-3">
+                      <div className="text-sm font-semibold text-[#f4f7f5] mb-2">
+                        Touch Cluster Size
+                      </div>
+                      <div className="flex gap-1.5">
+                        {(
+                          [
+                            ['standard', 'Standard'],
+                            ['compact', 'Compact'],
+                          ] as const
+                        ).map(([layoutId, label]) => (
+                          <button
+                            key={layoutId}
+                            type="button"
+                            onClick={() => onUpdateSettings({ mobileLayout: layoutId })}
+                            className={`flex-1 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
+                              saveData.settings.mobileLayout === layoutId
+                                ? 'bg-[#76ff3a] text-[#090b0c]'
+                                : 'bg-[#111517] text-[#9ca8a3] hover:text-white'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-                <div className="bg-[#171d20] border border-white/12 rounded-md p-4">
-                  <div className="flex justify-between text-sm font-semibold text-[#f4f7f5] mb-2">
-                    <span>Music Volume</span>
-                    <span className="font-mono-num text-[#76ff3a]">
-                      {Math.round(saveData.settings.musicVolume * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.05"
-                    value={saveData.settings.musicVolume}
-                    onChange={(e) =>
-                      onUpdateSettings({ musicVolume: parseFloat(e.target.value) })
-                    }
-                    className="w-full accent-[#76ff3a]"
-                  />
-                </div>
+                    <div className="bg-[#171d20] border border-white/10 rounded-md p-3">
+                      <div className="flex justify-between text-sm font-semibold text-[#f4f7f5] mb-2">
+                        <span>Touch Control Opacity</span>
+                        <span className="font-mono-num text-[#76ff3a]">
+                          {Math.round(saveData.settings.controlOpacity * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Touch Control Opacity"
+                        min="0.35"
+                        max="1.0"
+                        step="0.05"
+                        value={saveData.settings.controlOpacity}
+                        onChange={(e) =>
+                          onUpdateSettings({ controlOpacity: parseFloat(e.target.value) })
+                        }
+                        className="w-full accent-[#76ff3a]"
+                      />
+                    </div>
 
-                <div className="bg-[#171d20] border border-white/12 rounded-md p-4">
-                  <div className="flex justify-between text-sm font-semibold text-[#f4f7f5] mb-2">
-                    <span>SFX Volume</span>
-                    <span className="font-mono-num text-[#76ff3a]">
-                      {Math.round(saveData.settings.sfxVolume * 100)}%
-                    </span>
+                    <div className="bg-[#171d20] border border-white/10 rounded-md p-3">
+                      <div className="flex justify-between text-sm font-semibold text-[#f4f7f5] mb-2">
+                        <span>Joystick Sensitivity</span>
+                        <span className="font-mono-num text-[#76ff3a]">
+                          {saveData.settings.joystickSensitivity.toFixed(1)}x
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Joystick Sensitivity"
+                        min="0.5"
+                        max="2.0"
+                        step="0.1"
+                        value={saveData.settings.joystickSensitivity}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            joystickSensitivity: parseFloat(e.target.value),
+                          })
+                        }
+                        className="w-full accent-[#76ff3a]"
+                      />
+                    </div>
+
+                    <div className="bg-[#171d20] border border-white/10 rounded-md p-3 flex flex-col justify-between gap-2">
+                      <label className="flex items-center justify-between gap-3 cursor-pointer">
+                        <div>
+                          <div className="text-sm font-semibold text-[#f4f7f5]">
+                            Swap Left / Right Sides
+                          </div>
+                          <div className="text-xs text-[#9ca8a3]">
+                            Mirror movement stick and combat cluster
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={saveData.settings.swapSticks}
+                          onChange={(e) => onUpdateSettings({ swapSticks: e.target.checked })}
+                          className="w-4.5 h-4.5 accent-[#76ff3a]"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-3 cursor-pointer border-t border-white/8 pt-2">
+                        <div>
+                          <div className="text-sm font-semibold text-[#f4f7f5]">Auto-Fire</div>
+                          <div className="text-xs text-[#9ca8a3]">
+                            Automatically target and fire at nearby hostiles
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={saveData.settings.autoFire}
+                          onChange={(e) => onUpdateSettings({ autoFire: e.target.checked })}
+                          className="w-4.5 h-4.5 accent-[#76ff3a]"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-3 cursor-pointer border-t border-white/8 pt-2">
+                        <div>
+                          <div className="text-sm font-semibold text-[#f4f7f5]">
+                            Haptic Vibration
+                          </div>
+                          <div className="text-xs text-[#9ca8a3]">
+                            Subtle tactile feedback on touch button press
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={saveData.settings.hapticsEnabled}
+                          onChange={(e) =>
+                            onUpdateSettings({ hapticsEnabled: e.target.checked })
+                          }
+                          className="w-4.5 h-4.5 accent-[#76ff3a]"
+                        />
+                      </label>
+                    </div>
                   </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.05"
-                    value={saveData.settings.sfxVolume}
-                    onChange={(e) =>
-                      onUpdateSettings({ sfxVolume: parseFloat(e.target.value) })
-                    }
-                    className="w-full accent-[#76ff3a]"
-                  />
                 </div>
-              </div>
+              </section>
+
+              {/* AUDIO SECTION */}
+              <section aria-label="Audio" className="space-y-3 pt-1 border-t border-white/10">
+                <h3 className="font-display text-lg font-bold text-[#f4f7f5]">AUDIO</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="bg-[#171d20] border border-white/12 rounded-md p-3.5">
+                    <div className="flex justify-between text-sm font-semibold text-[#f4f7f5] mb-2">
+                      <span>Music Volume</span>
+                      <span className="font-mono-num text-[#76ff3a]">
+                        {Math.round(saveData.settings.musicVolume * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Music Volume"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      value={saveData.settings.musicVolume}
+                      onChange={(e) =>
+                        onUpdateSettings({ musicVolume: parseFloat(e.target.value) })
+                      }
+                      className="w-full accent-[#76ff3a]"
+                    />
+                  </div>
+
+                  <div className="bg-[#171d20] border border-white/12 rounded-md p-3.5">
+                    <div className="flex justify-between text-sm font-semibold text-[#f4f7f5] mb-2">
+                      <span>SFX Volume</span>
+                      <span className="font-mono-num text-[#76ff3a]">
+                        {Math.round(saveData.settings.sfxVolume * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="SFX Volume"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      value={saveData.settings.sfxVolume}
+                      onChange={(e) =>
+                        onUpdateSettings({ sfxVolume: parseFloat(e.target.value) })
+                      }
+                      className="w-full accent-[#76ff3a]"
+                    />
+                  </div>
+                </div>
+              </section>
             </div>
           )}
         </div>

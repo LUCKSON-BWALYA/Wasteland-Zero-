@@ -133,7 +133,9 @@ export default function App() {
     const checkTouch = () => {
       const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
       const small = window.innerWidth <= 900;
-      setIsTouchEnv(coarse || 'ontouchstart' in window || small);
+      const touchPoints =
+        typeof navigator !== 'undefined' && (navigator.maxTouchPoints ?? 0) > 0;
+      setIsTouchEnv(coarse || (touchPoints && small) || small);
     };
     checkTouch();
     window.addEventListener('resize', checkTouch);
@@ -300,11 +302,18 @@ export default function App() {
   }, [handleStartRun, menuModal, mutationChoices, settingsOpenInPause]);
 
   const isTouchControlsVisible = useMemo(() => {
+    const mode = saveData?.settings.controlMode;
+    if (mode === 'mobile') return true;
+    if (mode === 'desktop') return false;
     const pref = saveData?.settings.showTouchControls ?? 'auto';
     if (pref === 'always') return true;
     if (pref === 'off') return false;
     return isTouchEnv;
-  }, [isTouchEnv, saveData?.settings.showTouchControls]);
+  }, [isTouchEnv, saveData?.settings.controlMode, saveData?.settings.showTouchControls]);
+
+  useEffect(() => {
+    controllerRef.current?.inputMgr.setTouchControlsActive(isTouchControlsVisible);
+  }, [isTouchControlsVisible]);
 
   const refreshSave = () => {
     if (controllerRef.current) {
@@ -391,6 +400,13 @@ export default function App() {
   const handleUpdateSettings = (partial: Partial<ControlSettings>) => {
     if (!controllerRef.current) return;
     const next = controllerRef.current.saveSys.updateSettings(partial);
+    controllerRef.current.applySettingsToRuntime(next.settings);
+    setSaveData({ ...next });
+  };
+
+  const handleResetControls = () => {
+    if (!controllerRef.current) return;
+    const next = controllerRef.current.saveSys.resetControlSettings();
     controllerRef.current.applySettingsToRuntime(next.settings);
     setSaveData({ ...next });
   };
@@ -534,6 +550,7 @@ export default function App() {
                     ['characters', 'CHARACTERS'],
                     ['armory', 'ARMORY'],
                     ['upgrades', 'UPGRADES'],
+                    ['codex', 'CODEX'],
                     ['statistics', 'STATISTICS'],
                     ['settings', 'SETTINGS'],
                   ] as const
@@ -555,9 +572,11 @@ export default function App() {
           </div>
 
           {/* Flat Control Hint Footer */}
-          <div className="text-xs text-[#889690] font-mono-num">
-            WASD Move · Mouse Aim · Click Fire · R Reload · Q Switch · Space Dash · E Special · P Pause
-          </div>
+          {!isTouchControlsVisible && (
+            <div className="text-xs text-[#889690] font-mono-num">
+              WASD Move · Mouse Aim · Left Click Fire · Right Click Special · R Reload · 1/2 or Scroll Switch · Space Dash · P Pause
+            </div>
+          )}
         </main>
       )}
 
@@ -566,7 +585,7 @@ export default function App() {
         <>
           <HUD
             hud={hud}
-            muted={saveData.settings.muted}
+            settings={saveData.settings}
             isTouchVisible={isTouchControlsVisible}
             onToggleMute={() =>
               handleUpdateSettings({ muted: !saveData.settings.muted })
@@ -637,6 +656,7 @@ export default function App() {
           onUnlockWeapon={handleUnlockWeapon}
           onBuyUpgrade={handleBuyUpgrade}
           onUpdateSettings={handleUpdateSettings}
+          onResetControls={handleResetControls}
           onResetSave={handleResetSave}
         />
       )}
@@ -655,6 +675,7 @@ export default function App() {
           onUnlockWeapon={handleUnlockWeapon}
           onBuyUpgrade={handleBuyUpgrade}
           onUpdateSettings={handleUpdateSettings}
+          onResetControls={handleResetControls}
           onResetSave={handleResetSave}
         />
       )}

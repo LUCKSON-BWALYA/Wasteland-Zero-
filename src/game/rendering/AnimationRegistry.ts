@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { CHARACTER_LIST, CHARACTER_VARIANTS } from '../data/characters';
 import { BOSSES, ENEMIES } from '../data/enemies';
-import { REGION_ORDER } from '../data/regions';
+import { ALL_ARENA_THEME_ORDER } from '../data/regions';
 import type { BossId, EnemyId } from '../types';
 
 function defineAnim(
@@ -63,11 +63,12 @@ export function registerAllAnimations(scene: Phaser.Scene): void {
     defineAnim(scene, `anim_boss_${id}_death`, sheet, 5, 7, 9, 0);
   }
 
-  // Environment hazards & portal
-  for (const regId of REGION_ORDER) {
+  // Environment hazards & portals
+  for (const regId of ALL_ARENA_THEME_ORDER) {
     defineAnim(scene, `anim_hazard_${regId}`, `sheet_hazard_${regId}`, 0, 3, 5, -1);
   }
   defineAnim(scene, 'anim_portal_exit', 'sheet_portal_exit', 0, 3, 8, -1);
+  defineAnim(scene, 'anim_secret_teleporter', 'sheet_secret_teleporter', 0, 3, 7, -1);
 
   // Pickups & VFX
   defineAnim(scene, 'anim_pickup_xp', 'sheet_pickup_xp', 0, 3, 7, -1);

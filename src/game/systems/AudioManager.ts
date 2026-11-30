@@ -7,7 +7,16 @@ export class AudioManager {
   private muted = false;
   private musicTimer: number | null = null;
   private musicStep = 0;
-  private musicMode: 'ambient' | 'combat' | 'boss' | 'none' = 'none';
+  private musicMode:
+    | 'ambient'
+    | 'combat'
+    | 'boss'
+    | 'bunker'
+    | 'nest'
+    | 'blacksite'
+    | 'sunken'
+    | 'void'
+    | 'none' = 'none';
 
   applySettings(settings: Pick<ControlSettings, 'musicVolume' | 'sfxVolume' | 'muted'>): void {
     this.musicVolume = settings.musicVolume;
@@ -209,31 +218,117 @@ export class AudioManager {
     setTimeout(() => this.playTone(150, 95, 0.35, 'sawtooth', 0.24), 400);
   }
 
-  startMusic(mode: 'ambient' | 'combat' | 'boss'): void {
+  playSwitchClick(): void {
+    this.unlock();
+    this.playTone(460, 720, 0.08, 'square', 0.16);
+    setTimeout(() => this.playTone(760, 980, 0.09, 'triangle', 0.14), 70);
+  }
+
+  private lastReactionSfxAt = 0;
+
+  playSecretDiscovered(): void {
+    this.unlock();
+    this.playTone(392, 392, 0.14, 'triangle', 0.18);
+    setTimeout(() => this.playTone(523.25, 523.25, 0.14, 'triangle', 0.18), 110);
+    setTimeout(() => this.playTone(659.25, 783.99, 0.26, 'sine', 0.2), 220);
+  }
+
+  playReaction(
+    sfx: 'hit' | 'crit' | 'explosion' | 'shock' | 'shatter' | 'ignite' | 'acid' | 'rad' | 'bleed',
+  ): void {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - this.lastReactionSfxAt < 75) return;
+    this.lastReactionSfxAt = now;
+
+    switch (sfx) {
+      case 'shatter':
+        this.playTone(920, 320, 0.14, 'triangle', 0.18);
+        this.playNoise(0.11, 4600, 0.22);
+        break;
+      case 'shock':
+        this.playTone(840, 210, 0.13, 'square', 0.14);
+        this.playNoise(0.08, 3900, 0.14);
+        break;
+      case 'ignite':
+        this.playTone(220, 95, 0.2, 'sawtooth', 0.18);
+        this.playNoise(0.18, 1200, 0.22);
+        break;
+      case 'acid':
+        this.playTone(460, 260, 0.12, 'sawtooth', 0.13);
+        this.playNoise(0.09, 2800, 0.12);
+        break;
+      case 'rad':
+        this.playTone(560, 410, 0.15, 'sine', 0.14);
+        this.playTone(740, 610, 0.11, 'triangle', 0.09);
+        break;
+      case 'bleed':
+        this.playTone(260, 110, 0.12, 'sawtooth', 0.16);
+        break;
+      case 'explosion':
+        this.playExplosion();
+        break;
+      case 'crit':
+        this.playHit(true);
+        break;
+      default:
+        this.playHit(false);
+        break;
+    }
+  }
+
+  startMusic(
+    mode: 'ambient' | 'combat' | 'boss' | 'bunker' | 'nest' | 'blacksite' | 'sunken' | 'void',
+  ): void {
     if (this.musicMode === mode && this.musicTimer !== null) return;
     this.stopMusic();
     this.musicMode = mode;
     if (typeof window === 'undefined') return;
 
-    const scaleAmbient = [110, 130.81, 146.83, 164.81, 196.0, 146.83];
-    const scaleCombat = [110, 110, 130.81, 146.83, 110, 164.81, 155.56, 130.81];
-    const scaleBoss = [98, 98, 116.54, 130.81, 98, 146.83, 138.59, 116.54];
-    const intervalMs = mode === 'boss' ? 210 : mode === 'combat' ? 260 : 520;
+    const scales: Record<typeof mode, number[]> = {
+      ambient: [110, 130.81, 146.83, 164.81, 196.0, 146.83],
+      combat: [110, 110, 130.81, 146.83, 110, 164.81, 155.56, 130.81],
+      boss: [98, 98, 116.54, 130.81, 98, 146.83, 138.59, 116.54],
+      bunker: [92.5, 110, 138.59, 110, 146.83, 138.59, 92.5, 123.47],
+      nest: [103.83, 123.47, 130.81, 155.56, 130.81, 116.54, 103.83, 138.59],
+      blacksite: [130.81, 164.81, 196.0, 246.94, 196.0, 164.81, 146.83, 196.0],
+      sunken: [116.54, 146.83, 174.61, 155.56, 130.81, 146.83, 116.54, 174.61],
+      void: [82.41, 123.47, 116.54, 164.81, 155.56, 110, 98, 146.83],
+    };
+    const intervalMs =
+      mode === 'boss'
+        ? 210
+        : mode === 'void'
+          ? 230
+          : mode === 'blacksite'
+            ? 240
+            : mode === 'bunker' || mode === 'nest' || mode === 'sunken'
+              ? 250
+              : mode === 'combat'
+                ? 260
+                : 520;
+    const waveType: OscillatorType =
+      mode === 'boss' || mode === 'bunker'
+        ? 'sawtooth'
+        : mode === 'blacksite'
+          ? 'square'
+          : mode === 'void'
+            ? 'sine'
+            : 'triangle';
 
     this.musicTimer = window.setInterval(() => {
       if (!this.ctx || this.ctx.state !== 'running' || this.getEffectiveMusic() <= 0.01) return;
-      const notes = mode === 'boss' ? scaleBoss : mode === 'combat' ? scaleCombat : scaleAmbient;
+      const notes = scales[mode];
       const freq = notes[this.musicStep % notes.length];
       this.playTone(
         freq,
         freq * 0.98,
         mode === 'ambient' ? 0.42 : 0.18,
-        mode === 'boss' ? 'sawtooth' : 'triangle',
-        mode === 'ambient' ? 0.07 : 0.08,
+        waveType,
+        mode === 'ambient' ? 0.07 : 0.075,
         true,
       );
       if (mode !== 'ambient' && this.musicStep % 2 === 0) {
-        this.playTone(freq * 0.5, freq * 0.48, 0.14, 'sine', 0.11, true);
+        this.playTone(freq * 0.5, freq * 0.48, 0.14, 'sine', 0.1, true);
       }
       this.musicStep += 1;
     }, intervalMs);

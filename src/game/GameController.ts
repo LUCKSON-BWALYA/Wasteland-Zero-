@@ -6,7 +6,7 @@ import { GameScene, type GameSceneCallbacks } from './scenes/GameScene';
 import { MenuBackgroundScene } from './scenes/MenuBackgroundScene';
 import { AudioManager } from './systems/AudioManager';
 import { SaveSystem } from './systems/SaveSystem';
-import type { CharacterId, GameMode, MutationId } from './types';
+import type { CharacterId, GameMode, MutationId, SecretArenaId } from './types';
 
 export class GameController {
   public readonly inputMgr: InputManager;
@@ -145,6 +145,14 @@ export class GameController {
     const gs = this.game.scene.getScene('GameScene') as GameScene | undefined;
     if (gs && this.game.scene.isActive('GameScene')) {
       gs.clearWaveForTest();
+    }
+  }
+
+  enterSecretArenaForTest(arenaId: SecretArenaId): void {
+    if (!this.game) return;
+    const gs = this.game.scene.getScene('GameScene') as GameScene | undefined;
+    if (gs && this.game.scene.isActive('GameScene')) {
+      gs.enterSecretArenaForTest(arenaId);
     }
   }
 }

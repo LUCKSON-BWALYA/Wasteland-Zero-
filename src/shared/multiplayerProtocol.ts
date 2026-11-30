@@ -1,9 +1,9 @@
 import type {
+  ArenaThemeId,
   BossId,
   CharacterId,
   EnemyId,
   GameMode,
-  RegionId,
   WeaponId,
   WeaponRarity,
 } from '../game/types.ts';
@@ -86,7 +86,7 @@ export interface RoomState {
   status: RoomStatus;
   seed: number;
   wave: number;
-  regionId: RegionId;
+  regionId: ArenaThemeId;
   players: RoomPlayerState[];
   waitingMutationIds: string[];
 }
@@ -137,7 +137,7 @@ export interface NetPickupState {
 
 export interface WorldSnapshotPayload {
   wave: number;
-  regionId: RegionId;
+  regionId: ArenaThemeId;
   enemiesRemaining: number;
   portalActive: boolean;
   score: number;

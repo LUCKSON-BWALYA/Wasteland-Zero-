@@ -1,8 +1,10 @@
 import { CHARACTERS, getVariantById } from '../data/characters';
 import { MUTATIONS, MUTATION_LIST } from '../data/mutations';
-import { REGION_ORDER, REGIONS } from '../data/regions';
+import { ARENA_THEMES, REGION_ORDER, REGIONS } from '../data/regions';
+import { SECRET_ARENAS } from '../data/secrets';
 import { RARITY_MULTIPLIERS, WEAPONS } from '../data/weapons';
 import type {
+  ArenaThemeId,
   BossDef,
   CharacterId,
   EnemyDef,
@@ -12,6 +14,7 @@ import type {
   MutationId,
   PermanentUpgradesState,
   RegionId,
+  SecretArenaId,
   WeaponId,
   WeaponRarity,
 } from '../types';
@@ -40,11 +43,21 @@ export interface SecretRoomLayout {
   chestPoint: ArenaPoint;
 }
 
+export interface ConcealedPassageLayout {
+  wallTiles: ArenaPoint[];
+  endPoint: ArenaPoint;
+}
+
+export interface KeycardDoorLayout {
+  doorTile: ArenaPoint;
+  rewardPoint: ArenaPoint;
+}
+
 export interface ArenaLayout {
   cols: number;
   rows: number;
   tileSize: number;
-  regionId: RegionId;
+  regionId: ArenaThemeId;
   tiles: TileKind[][];
   floorVariants: number[][];
   wallVariants: number[][];
@@ -56,6 +69,14 @@ export interface ArenaLayout {
   hazardPoints: ArenaPoint[];
   hiddenStashes: ArenaPoint[];
   secretRoom?: SecretRoomLayout;
+  concealedPassage?: ConcealedPassageLayout;
+  keycardDoor?: KeycardDoorLayout;
+  hiddenSwitch?: ArenaPoint;
+  clueBeacon?: ArenaPoint;
+  secretTeleporter?: ArenaPoint;
+  npcPoint?: ArenaPoint;
+  fragmentPoint?: ArenaPoint;
+  bossAltarPoint?: ArenaPoint;
 }
 
 export function createSeededRng(seed: number): () => number {
@@ -75,14 +96,47 @@ function toArenaPoint(tx: number, ty: number, tileSize: number): ArenaPoint {
   };
 }
 
+function carvePathToCenter(
+  tiles: TileKind[][],
+  startTx: number,
+  startTy: number,
+  centerTx: number,
+  centerTy: number,
+  protectedCells?: Set<string>,
+): void {
+  let cx = startTx;
+  let cy = startTy;
+  let guard = 0;
+  while ((cx !== centerTx || cy !== centerTy) && guard < 120) {
+    guard++;
+    const key = `${cx},${cy}`;
+    if (!protectedCells?.has(key)) {
+      tiles[cy][cx] = 'floor';
+    }
+    if (Math.hypot(cx - centerTx, cy - centerTy) <= 2.5) break;
+    if (Math.abs(cx - centerTx) >= Math.abs(cy - centerTy)) {
+      cx += cx < centerTx ? 1 : -1;
+    } else {
+      cy += cy < centerTy ? 1 : -1;
+    }
+  }
+}
+
 export function generateArenaLayout(
-  regionId: RegionId,
+  regionId: ArenaThemeId,
   seed: number = Date.now(),
   cols: number = ARENA_COLS,
   rows: number = ARENA_ROWS,
   tileSize: number = TILE_SIZE,
 ): ArenaLayout {
   const rng = createSeededRng(seed);
+  // Ensure theme lookup stays valid for both standard regions and secret arenas
+  const theme = ARENA_THEMES[regionId] ?? ARENA_THEMES.dustlands;
+  const secretDef = (SECRET_ARENAS as Partial<Record<ArenaThemeId, (typeof SECRET_ARENAS)[SecretArenaId]>>)[
+    regionId
+  ];
+  const isSecretArena = Boolean(secretDef);
+
   const tiles: TileKind[][] = Array.from({ length: rows }, (_, y) =>
     Array.from({ length: cols }, (__, x) => {
       if (x === 0 || y === 0 || x === cols - 1 || y === rows - 1) {
@@ -96,20 +150,54 @@ export function generateArenaLayout(
   const centerTy = Math.floor(rows / 2);
 
   // Place structural ruins / cover clusters away from center spawn
-  const clusterCount = 7 + Math.floor(rng() * 5);
-  for (let i = 0; i < clusterCount; i++) {
-    const cx = 3 + Math.floor(rng() * (cols - 6));
-    const cy = 3 + Math.floor(rng() * (rows - 6));
-    const w = 1 + Math.floor(rng() * 3);
-    const h = 1 + Math.floor(rng() * 3);
-    for (let dy = 0; dy < h; dy++) {
-      for (let dx = 0; dx < w; dx++) {
-        const tx = cx + dx;
-        const ty = cy + dy;
-        if (tx <= 1 || ty <= 1 || tx >= cols - 2 || ty >= rows - 2) continue;
-        const distCenter = Math.hypot(tx - centerTx, ty - centerTy);
-        if (distCenter < 4.2) continue;
-        tiles[ty][tx] = 'wall';
+  if (regionId === 'forgotten_bunker') {
+    // Symmetric military bunker defensive wings
+    for (const dx of [-6, 6]) {
+      for (const dy of [-3, 3]) {
+        const bx = centerTx + dx;
+        const by = centerTy + dy;
+        if (bx > 2 && bx < cols - 3 && by > 2 && by < rows - 3) {
+          tiles[by][bx] = 'wall';
+          tiles[by][bx + (dx < 0 ? 1 : -1)] = 'wall';
+        }
+      }
+    }
+  } else if (regionId === 'blacksite') {
+    // Containment lab bulkheads
+    for (const bx of [8, cols - 9]) {
+      for (let by = 5; by < rows - 5; by++) {
+        if (by % 5 !== 0) tiles[by][bx] = 'wall';
+      }
+    }
+  } else if (regionId === 'void_chamber') {
+    // Symmetrical singularity pillars
+    for (const [px, py] of [
+      [centerTx - 7, centerTy - 4],
+      [centerTx + 7, centerTy - 4],
+      [centerTx - 7, centerTy + 4],
+      [centerTx + 7, centerTy + 4],
+    ]) {
+      if (px > 2 && py > 2 && px < cols - 3 && py < rows - 3) {
+        tiles[py][px] = 'wall';
+        tiles[py][px + (px < centerTx ? 1 : -1)] = 'wall';
+      }
+    }
+  } else {
+    const clusterCount = 7 + Math.floor(rng() * 5);
+    for (let i = 0; i < clusterCount; i++) {
+      const cx = 3 + Math.floor(rng() * (cols - 6));
+      const cy = 3 + Math.floor(rng() * (rows - 6));
+      const w = 1 + Math.floor(rng() * 3);
+      const h = 1 + Math.floor(rng() * 3);
+      for (let dy = 0; dy < h; dy++) {
+        for (let dx = 0; dx < w; dx++) {
+          const tx = cx + dx;
+          const ty = cy + dy;
+          if (tx <= 1 || ty <= 1 || tx >= cols - 2 || ty >= rows - 2) continue;
+          const distCenter = Math.hypot(tx - centerTx, ty - centerTy);
+          if (distCenter < 4.2) continue;
+          tiles[ty][tx] = 'wall';
+        }
       }
     }
   }
@@ -157,85 +245,165 @@ export function generateArenaLayout(
   for (let ty = 1; ty < rows - 1; ty++) {
     for (let tx = 1; tx < cols - 1; tx++) {
       if (tiles[ty][tx] === 'floor' && !visited[ty][tx]) {
-        let cx = tx;
-        let cy = ty;
-        while (cx !== centerTx || cy !== centerTy) {
-          tiles[cy][cx] = 'floor';
-          if (Math.abs(cx - centerTx) >= Math.abs(cy - centerTy)) {
-            cx += cx < centerTx ? 1 : -1;
-          } else {
-            cy += cy < centerTy ? 1 : -1;
-          }
-        }
+        carvePathToCenter(tiles, tx, ty, centerTx, centerTy);
       }
     }
   }
 
-  // Carve a hidden 1-tile Secret Room alcove along the west or east perimeter wall
+  const protectedCells = new Set<string>();
+  const markProtected = (tx: number, ty: number) => protectedCells.add(`${tx},${ty}`);
+
+  // 1. Secret Room alcove (breakable wall + hidden treasure chest) along west or east perimeter
   let secretRoom: SecretRoomLayout | undefined;
+  const useLeftSecret = rng() < 0.5;
   if (cols >= 18 && rows >= 12) {
-    const useLeft = rng() < 0.5;
     const sy = 4 + Math.floor(rng() * Math.max(1, rows - 8));
-    const chestTx = useLeft ? 1 : cols - 2;
-    const wallTx = useLeft ? 2 : cols - 3;
-    const outerTx = useLeft ? 3 : cols - 4;
+    const chestTx = useLeftSecret ? 1 : cols - 2;
+    const wallTx = useLeftSecret ? 2 : cols - 3;
+    const outerTx = useLeftSecret ? 3 : cols - 4;
     for (let dy = -1; dy <= 1; dy++) {
       tiles[sy + dy][chestTx] = 'wall';
       tiles[sy + dy][wallTx] = 'wall';
+      markProtected(chestTx, sy + dy);
+      markProtected(wallTx, sy + dy);
     }
     tiles[sy][chestTx] = 'floor';
     tiles[sy][wallTx] = 'wall';
-    // Ensure main-arena entry tile right outside cracked wall connects back to center
-    let cx = outerTx;
-    let cy = sy;
-    while (cx !== centerTx || cy !== centerTy) {
-      tiles[cy][cx] = 'floor';
-      if (Math.hypot(cx - centerTx, cy - centerTy) <= 2.5) break;
-      if (Math.abs(cx - centerTx) >= Math.abs(cy - centerTy)) {
-        cx += cx < centerTx ? 1 : -1;
-      } else {
-        cy += cy < centerTy ? 1 : -1;
-      }
-      if (cx === wallTx || cx === chestTx) break;
-    }
     tiles[sy][outerTx] = 'floor';
+    carvePathToCenter(tiles, outerTx, sy, centerTx, centerTy, protectedCells);
     secretRoom = {
       wallTile: toArenaPoint(wallTx, sy, tileSize),
       chestPoint: toArenaPoint(chestTx, sy, tileSize),
     };
   }
 
-  const isSecretCell = (tx: number, ty: number) =>
-    Boolean(
-      secretRoom &&
-        ((secretRoom.chestPoint.tx === tx && secretRoom.chestPoint.ty === ty) ||
-          (secretRoom.wallTile.tx === tx && secretRoom.wallTile.ty === ty)),
-    );
+  // 2. Concealed 2-tile breakable masonry passage on opposite perimeter side leading to NPC / Data Fragment
+  let concealedPassage: ConcealedPassageLayout | undefined;
+  if (cols >= 22 && rows >= 14) {
+    const useLeftPassage = !useLeftSecret;
+    const py = 5 + Math.floor(rng() * Math.max(1, rows - 10));
+    const endTx = useLeftPassage ? 1 : cols - 2;
+    const w1Tx = useLeftPassage ? 2 : cols - 3;
+    const w2Tx = useLeftPassage ? 3 : cols - 4;
+    const outerTx = useLeftPassage ? 4 : cols - 5;
+    for (let dy = -1; dy <= 1; dy++) {
+      tiles[py + dy][endTx] = 'wall';
+      tiles[py + dy][w1Tx] = 'wall';
+      tiles[py + dy][w2Tx] = 'wall';
+      markProtected(endTx, py + dy);
+      markProtected(w1Tx, py + dy);
+      markProtected(w2Tx, py + dy);
+    }
+    tiles[py][endTx] = 'floor';
+    tiles[py][w1Tx] = 'wall';
+    tiles[py][w2Tx] = 'wall';
+    tiles[py][outerTx] = 'floor';
+    carvePathToCenter(tiles, outerTx, py, centerTx, centerTy, protectedCells);
+    concealedPassage = {
+      wallTiles: [
+        toArenaPoint(w2Tx, py, tileSize),
+        toArenaPoint(w1Tx, py, tileSize),
+      ],
+      endPoint: toArenaPoint(endTx, py, tileSize),
+    };
+  }
+
+  // 3. Keycard Door chamber along the southern perimeter (normal arenas)
+  let keycardDoor: KeycardDoorLayout | undefined;
+  if (!isSecretArena && cols >= 20 && rows >= 16) {
+    const kTx = Math.max(6, Math.min(cols - 7, centerTx + (rng() < 0.5 ? -5 : 5)));
+    const rewardTy = rows - 2;
+    const doorTy = rows - 3;
+    const outerTy = rows - 4;
+    for (let dx = -1; dx <= 1; dx++) {
+      tiles[rewardTy][kTx + dx] = 'wall';
+      tiles[doorTy][kTx + dx] = 'wall';
+      markProtected(kTx + dx, rewardTy);
+      markProtected(kTx + dx, doorTy);
+    }
+    tiles[rewardTy][kTx] = 'floor';
+    tiles[doorTy][kTx] = 'wall';
+    tiles[outerTy][kTx] = 'floor';
+    carvePathToCenter(tiles, kTx, outerTy, centerTx, centerTy, protectedCells);
+    keycardDoor = {
+      doorTile: toArenaPoint(kTx, doorTy, tileSize),
+      rewardPoint: toArenaPoint(kTx, rewardTy, tileSize),
+    };
+  }
+
+  const isReservedCell = (tx: number, ty: number) => protectedCells.has(`${tx},${ty}`);
+
+  // Pick clear exit portal tile north of center
+  const portalTx = centerTx;
+  const portalTy = Math.max(2, centerTy - 5);
+  tiles[portalTy][portalTx] = 'floor';
+  carvePathToCenter(tiles, portalTx, portalTy, centerTx, centerTy, protectedCells);
 
   // Place destructible crates, explosive barrels, and environmental hazards on open floor
+  const maxHazards = secretDef?.hazardCount ?? (theme.hazardType === 'acid_pool' ? 8 : 7);
   const hazardPoints: ArenaPoint[] = [];
   for (let ty = 2; ty < rows - 2; ty++) {
     for (let tx = 2; tx < cols - 2; tx++) {
-      if (tiles[ty][tx] !== 'floor' || isSecretCell(tx, ty)) continue;
+      if (tiles[ty][tx] !== 'floor' || isReservedCell(tx, ty)) continue;
+      if (tx === portalTx && ty === portalTy) continue;
       const distCenter = Math.hypot(tx - centerTx, ty - centerTy);
       if (distCenter < 3.6) continue;
       const roll = rng();
-      if (roll < 0.024) {
+      if (roll < (regionId === 'forgotten_bunker' ? 0.036 : 0.024)) {
         tiles[ty][tx] = 'crate';
-      } else if (roll < 0.038) {
+      } else if (roll < 0.04) {
         tiles[ty][tx] = 'barrel';
-      } else if (roll < 0.056 && hazardPoints.length < 7) {
+      } else if (roll < (isSecretArena ? 0.085 : 0.058) && hazardPoints.length < maxHazards) {
         tiles[ty][tx] = 'hazard';
         hazardPoints.push(toArenaPoint(tx, ty, tileSize));
       }
     }
   }
 
-  // Pick a clear exit portal tile north of center (or fallback to open tile)
-  const portalTx = centerTx;
-  const portalTy = Math.max(2, centerTy - 5);
-  if (tiles[portalTy][portalTx] !== 'floor') {
-    tiles[portalTy][portalTx] = 'floor';
+  // Place discoverable secret props in guaranteed open floor spots
+  const ensureOpenPoint = (tx: number, ty: number): ArenaPoint => {
+    const cx = Math.max(2, Math.min(cols - 3, tx));
+    const cy = Math.max(2, Math.min(rows - 3, ty));
+    if (!isReservedCell(cx, cy)) {
+      tiles[cy][cx] = 'floor';
+      carvePathToCenter(tiles, cx, cy, centerTx, centerTy, protectedCells);
+    }
+    return toArenaPoint(cx, cy, tileSize);
+  };
+
+  let clueBeacon: ArenaPoint | undefined;
+  let hiddenSwitch: ArenaPoint | undefined;
+  let secretTeleporter: ArenaPoint | undefined;
+  let npcPoint: ArenaPoint | undefined;
+  let fragmentPoint: ArenaPoint | undefined;
+  let bossAltarPoint: ArenaPoint | undefined;
+
+  if (!isSecretArena) {
+    // Environmental Clue Terminal within easy walking distance (NW or NE of spawn)
+    const clueTx = centerTx + (rng() < 0.5 ? -4 : 4);
+    const clueTy = Math.max(3, centerTy - 3);
+    clueBeacon = ensureOpenPoint(clueTx, clueTy);
+
+    // Hidden Switch tucked near a corner away from spawn
+    const switchOnRight = rng() < 0.5;
+    const swTx = switchOnRight ? cols - 4 : 3;
+    const swTy = rng() < 0.5 ? 3 : rows - 5;
+    hiddenSwitch = ensureOpenPoint(swTx, swTy);
+
+    // Secret Teleporter pad placed in the opposite northern corner
+    const tpTx = switchOnRight ? 4 : cols - 5;
+    const tpTy = 3;
+    secretTeleporter = ensureOpenPoint(tpTx, tpTy);
+
+    // Rare NPC encounter point in concealed passage sanctuary (or side alcove)
+    npcPoint = concealedPassage?.endPoint ?? ensureOpenPoint(cols - 4, centerTy);
+    // Data fragment inside Keycard Vault (guaranteed reward for cracking keycard door)
+    fragmentPoint = keycardDoor?.rewardPoint ?? secretRoom?.chestPoint;
+  } else {
+    // Inside a Hidden Arena: Secret Boss Entrance Altar at north chamber + Data Fragment in Secret Room / Concealed Passage
+    bossAltarPoint = ensureOpenPoint(centerTx, Math.max(3, centerTy - 6));
+    fragmentPoint = concealedPassage?.endPoint ?? secretRoom?.chestPoint;
+    npcPoint = ensureOpenPoint(cols - 5, rows - 4);
   }
 
   // Collect candidate floor tiles for enemy spawns, loot, and hidden salvage stashes
@@ -244,8 +412,11 @@ export function generateArenaLayout(
   const stashCandidates: ArenaPoint[] = [];
   for (let ty = 2; ty < rows - 2; ty++) {
     for (let tx = 2; tx < cols - 2; tx++) {
-      if (tiles[ty][tx] !== 'floor' || isSecretCell(tx, ty)) continue;
+      if (tiles[ty][tx] !== 'floor' || isReservedCell(tx, ty)) continue;
       if (tx === portalTx && ty === portalTy) continue;
+      if (hiddenSwitch && tx === hiddenSwitch.tx && ty === hiddenSwitch.ty) continue;
+      if (secretTeleporter && tx === secretTeleporter.tx && ty === secretTeleporter.ty) continue;
+      if (clueBeacon && tx === clueBeacon.tx && ty === clueBeacon.ty) continue;
       const distCenter = Math.hypot(tx - centerTx, ty - centerTy);
       if (distCenter >= 6.5) {
         enemySpawns.push(toArenaPoint(tx, ty, tileSize));
@@ -301,7 +472,7 @@ export function generateArenaLayout(
   const decorProps: ArenaDecorProp[] = [];
   for (let ty = 2; ty < rows - 2; ty++) {
     for (let tx = 2; tx < cols - 2; tx++) {
-      if (tiles[ty][tx] !== 'floor' || isSecretCell(tx, ty)) continue;
+      if (tiles[ty][tx] !== 'floor' || isReservedCell(tx, ty)) continue;
       if (tx === portalTx && ty === portalTy) continue;
       if (hiddenStashes.some((s) => s.tx === tx && s.ty === ty)) continue;
       const distCenter = Math.hypot(tx - centerTx, ty - centerTy);
@@ -333,6 +504,14 @@ export function generateArenaLayout(
     hazardPoints,
     hiddenStashes,
     secretRoom,
+    concealedPassage,
+    keycardDoor,
+    hiddenSwitch,
+    clueBeacon,
+    secretTeleporter,
+    npcPoint,
+    fragmentPoint,
+    bossAltarPoint,
   };
 }
 
@@ -358,6 +537,11 @@ export interface ComputedPlayerStats {
   maxShield: number;
   explosiveBlastRatio: number;
   toxicBloodStacks: number;
+  cryoMasteryStacks: number;
+  volatileBloodStacks: number;
+  conductiveSkinStacks: number;
+  toxicMetabolismStacks: number;
+  nuclearResonanceStacks: number;
   damageMitigation: number;
   magnetRadius: number;
   reserveBonusRatio: number;
@@ -386,6 +570,11 @@ export function computePlayerStats(
   const explosiveStacks = mutations.explosive_rounds ?? 0;
   const toxicStacks = mutations.toxic_blood ?? 0;
   const ammoStacks = mutations.ammo_scavenger ?? 0;
+  const cryoMasteryStacks = mutations.cryo_mastery ?? 0;
+  const volatileBloodStacks = mutations.volatile_blood ?? 0;
+  const conductiveSkinStacks = mutations.conductive_skin ?? 0;
+  const toxicMetabolismStacks = mutations.toxic_metabolism ?? 0;
+  const nuclearResonanceStacks = mutations.nuclear_resonance ?? 0;
 
   const adrenalineActive = adrenalineStacks > 0 && currentHpRatio <= 0.5;
   const bloodReaperActive = perk === 'blood_reaper' && currentHpRatio <= 0.55;
@@ -479,6 +668,11 @@ export function computePlayerStats(
     maxShield,
     explosiveBlastRatio,
     toxicBloodStacks: toxicStacks,
+    cryoMasteryStacks,
+    volatileBloodStacks,
+    conductiveSkinStacks,
+    toxicMetabolismStacks,
+    nuclearResonanceStacks,
     damageMitigation,
     magnetRadius,
     reserveBonusRatio,

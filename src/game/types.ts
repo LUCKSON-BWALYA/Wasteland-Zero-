@@ -1,3 +1,17 @@
+import type {
+  DamageType,
+  ResistanceProfile,
+  StatusApplicationInput,
+} from './combat/types';
+
+export type {
+  DamageType,
+  EnvironmentTag,
+  ReactionId,
+  ResistanceProfile,
+  StatusEffectId,
+} from './combat/types';
+
 export type GameScreenState =
   | 'title'
   | 'playing'
@@ -11,6 +25,7 @@ export type MenuModal =
   | 'characters'
   | 'armory'
   | 'upgrades'
+  | 'codex'
   | 'statistics'
   | 'settings'
   | 'multiplayer';
@@ -86,15 +101,34 @@ export type EnemyId =
   | 'scavenger'
   | 'drone'
   | 'exploder'
-  | 'elite';
+  | 'elite'
+  | 'bunker_trooper'
+  | 'brood_mite'
+  | 'security_mech'
+  | 'reactor_wraith'
+  | 'void_stalker';
 
 export type BossId =
   | 'the_warden'
   | 'toxic_queen'
   | 'iron_titan'
-  | 'the_reactor';
+  | 'the_reactor'
+  | 'bunker_commander'
+  | 'brood_alpha'
+  | 'aegis_prototype'
+  | 'core_leviathan'
+  | 'void_harbinger';
 
 export type RegionId = 'dustlands' | 'toxic_marsh' | 'iron_ruins' | 'reactor_core';
+
+export type SecretArenaId =
+  | 'forgotten_bunker'
+  | 'toxic_nest'
+  | 'blacksite'
+  | 'sunken_reactor'
+  | 'void_chamber';
+
+export type ArenaThemeId = RegionId | SecretArenaId;
 
 export type MutationId =
   | 'regeneration'
@@ -106,7 +140,12 @@ export type MutationId =
   | 'extra_vitality'
   | 'critical_strike'
   | 'energy_shield'
-  | 'ammo_scavenger';
+  | 'ammo_scavenger'
+  | 'cryo_mastery'
+  | 'volatile_blood'
+  | 'conductive_skin'
+  | 'toxic_metabolism'
+  | 'nuclear_resonance';
 
 export type PermanentUpgradeId =
   | 'hull_plating'
@@ -163,6 +202,8 @@ export interface WeaponDef {
   isExperimental?: boolean;
   chainCount?: number;
   slowDuration?: number;
+  damageType?: DamageType;
+  statusProcs?: StatusApplicationInput[];
   color: string;
   unlockCost: number;
 }
@@ -204,6 +245,9 @@ export interface EnemyDef {
   color: string;
   projectileSpeed?: number;
   explodeRadius?: number;
+  primaryDamageType?: DamageType;
+  armor?: number;
+  resistanceProfile?: ResistanceProfile;
   scoreValue: number;
 }
 
@@ -211,7 +255,7 @@ export interface BossDef {
   id: BossId;
   name: string;
   subtitle: string;
-  regionId: RegionId;
+  regionId: ArenaThemeId;
   maxHp: number;
   speed: number;
   contactDamage: number;
@@ -221,6 +265,9 @@ export interface BossDef {
   scrapMin: number;
   scrapMax: number;
   isSecretOrFinal?: boolean;
+  primaryDamageType?: DamageType;
+  armor?: number;
+  resistanceProfile?: ResistanceProfile;
   scoreValue: number;
   accentColor: string;
 }
@@ -236,25 +283,91 @@ export interface MutationDef {
 }
 
 export interface RegionDef {
-  id: RegionId;
+  id: ArenaThemeId;
   name: string;
   subtitle: string;
   floorPrimary: string;
   floorSecondary: string;
   wallColor: string;
   wallHighlight: string;
-  hazardType: 'rad_vent' | 'acid_pool' | 'shock_pylon' | 'plasma_fissure';
+  hazardType: 'rad_vent' | 'acid_pool' | 'shock_pylon' | 'plasma_fissure' | 'void_rift';
   hazardColor: string;
   ambientTint: string;
   enemyPool: EnemyId[];
   bossId: BossId;
 }
 
+export interface SecretArenaDef {
+  id: SecretArenaId;
+  name: string;
+  subtitle: string;
+  musicTheme: 'bunker' | 'nest' | 'blacksite' | 'sunken' | 'void';
+  challengeTitle: string;
+  challengeDesc: string;
+  unlockRequirementLabel: string;
+  specialLootSummary: string;
+  lootPool: WeaponId[];
+  completionScrapBonus: number;
+  firstClearScrapBonus: number;
+  enemyCount: number;
+  spawnInterval: number;
+  hazardCount: number;
+  enemyPool: EnemyId[];
+  bossId: BossId;
+  accentColor: string;
+}
+
+export interface DataFragmentDef {
+  id: string;
+  code: string;
+  title: string;
+  arenaHint: string;
+  lore: string;
+}
+
+export interface SecretNpcDef {
+  id: 'kael' | 'vance' | 'orlov';
+  name: string;
+  title: string;
+  accentColor: string;
+  boonSummary: string;
+  dialogue: string;
+}
+
+export type SecretLocationId =
+  | 'breakable_wall'
+  | 'concealed_passage'
+  | 'hidden_switch'
+  | 'keycard_vault'
+  | 'clue_beacon'
+  | 'secret_teleporter'
+  | 'treasure_room'
+  | 'boss_altar';
+
+export interface SecretLocationDef {
+  id: SecretLocationId;
+  name: string;
+  category: string;
+  accentColor: string;
+  howToFind: string;
+  rewardSummary: string;
+}
+
+export type ControlMode = 'auto' | 'desktop' | 'mobile';
+export type HudVisibilityMode = 'full' | 'compact' | 'minimal';
+export type MobileControlLayout = 'standard' | 'compact';
+
 export interface ControlSettings {
+  controlMode: ControlMode;
   autoFire: boolean;
   joystickSensitivity: number; // 0.5 .. 2.0
   showTouchControls: 'auto' | 'always' | 'off';
+  mobileLayout: MobileControlLayout;
   controlOpacity: number; // 0.35 .. 1.0
+  hudScale: number; // 0.75 .. 1.25
+  hudVisibility: HudVisibilityMode;
+  showWaveObjective: boolean;
+  showCombatStats: boolean;
   swapSticks: boolean;
   hapticsEnabled: boolean;
   musicVolume: number; // 0 .. 1
@@ -286,6 +399,11 @@ export interface SaveData {
   survivorRanks: Partial<Record<CharacterId, number>>;
   permanentUpgrades: PermanentUpgradesState;
   settings: ControlSettings;
+  discoveredSecretArenas: SecretArenaId[];
+  clearedSecretArenas: SecretArenaId[];
+  discoveredSecretLocations: SecretLocationId[];
+  collectedFragments: string[];
+  secretNpcsMet: string[];
   stats: {
     runsPlayed: number;
     victories: number;
@@ -330,8 +448,17 @@ export interface HUDStateSnapshot {
   level: number;
   pendingMutations: number;
   wave: number;
-  regionId: RegionId;
+  regionId: ArenaThemeId;
   regionName: string;
+  activeSecretArena?: {
+    id: SecretArenaId;
+    name: string;
+    challengeTitle: string;
+    accentColor: string;
+  } | null;
+  hasKeycard?: boolean;
+  fragmentsCount?: number;
+  secretClueText?: string | null;
   enemiesRemaining: number;
   portalActive: boolean;
   score: number;

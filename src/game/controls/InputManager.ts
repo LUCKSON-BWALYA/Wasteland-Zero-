@@ -5,10 +5,15 @@ export interface VirtualStickState {
   magnitude: number; // 0..1
 }
 
+export type TouchActionId = 'reload' | 'dash' | 'special' | 'switch' | 'pause';
+
 export class InputManager {
   private keysHeld = new Set<string>();
   private keysJustPressed = new Set<string>();
   private pointerDown = false;
+  private rightClickJustPressed = false;
+  private pendingWeaponCycle: -1 | 0 | 1 = 0;
+  private lastWheelCycleMs = 0;
   private pointerScreenX = 0;
   private pointerScreenY = 0;
   private hasPointerMoved = false;
@@ -16,7 +21,8 @@ export class InputManager {
   public moveStick: VirtualStickState = { active: false, dx: 0, dy: 0, magnitude: 0 };
   public aimStick: VirtualStickState = { active: false, dx: 0, dy: 0, magnitude: 0 };
   public touchFiring = false;
-  private pendingTouchActions = new Set<'reload' | 'dash' | 'special' | 'switch' | 'pause'>();
+  public touchControlsActive = false;
+  private pendingTouchActions = new Set<TouchActionId>();
 
   public sensitivity = 1.0;
   public autoFire = false;
@@ -32,7 +38,7 @@ export class InputManager {
     this.boundKeyUp = this.onKeyUp.bind(this);
     this.boundBlur = this.clearAll.bind(this);
     this.boundVisibility = () => {
-      if (document.hidden) this.clearAll();
+      if (typeof document !== 'undefined' && document.hidden) this.clearAll();
     };
 
     if (typeof window !== 'undefined') {
@@ -68,10 +74,20 @@ export class InputManager {
     this.keysHeld.clear();
     this.keysJustPressed.clear();
     this.pointerDown = false;
+    this.rightClickJustPressed = false;
+    this.pendingWeaponCycle = 0;
     this.touchFiring = false;
     this.moveStick = { active: false, dx: 0, dy: 0, magnitude: 0 };
     this.aimStick = { active: false, dx: 0, dy: 0, magnitude: 0 };
     this.pendingTouchActions.clear();
+  }
+
+  setTouchControlsActive(active: boolean): void {
+    this.touchControlsActive = active;
+    if (active) {
+      this.pointerDown = false;
+      this.rightClickJustPressed = false;
+    }
   }
 
   setDesktopPointer(screenX: number, screenY: number, isDown?: boolean): void {
@@ -87,7 +103,34 @@ export class InputManager {
     this.pointerDown = isDown;
   }
 
-  triggerTouchAction(action: 'reload' | 'dash' | 'special' | 'switch' | 'pause'): void {
+  triggerRightClick(): void {
+    this.rightClickJustPressed = true;
+  }
+
+  consumeRightClick(): boolean {
+    if (this.rightClickJustPressed) {
+      this.rightClickJustPressed = false;
+      return true;
+    }
+    return false;
+  }
+
+  triggerWeaponCycle(dir: -1 | 1, nowMs = Date.now()): boolean {
+    if (nowMs - this.lastWheelCycleMs < 90) {
+      return false;
+    }
+    this.lastWheelCycleMs = nowMs;
+    this.pendingWeaponCycle = dir;
+    return true;
+  }
+
+  consumeWeaponCycle(): -1 | 0 | 1 {
+    const dir = this.pendingWeaponCycle;
+    this.pendingWeaponCycle = 0;
+    return dir;
+  }
+
+  triggerTouchAction(action: TouchActionId): void {
     this.pendingTouchActions.add(action);
     this.vibrate(14);
   }
@@ -111,7 +154,7 @@ export class InputManager {
     return false;
   }
 
-  consumeTouchAction(action: 'reload' | 'dash' | 'special' | 'switch' | 'pause'): boolean {
+  consumeTouchAction(action: TouchActionId): boolean {
     if (this.pendingTouchActions.has(action)) {
       this.pendingTouchActions.delete(action);
       return true;
@@ -122,6 +165,8 @@ export class InputManager {
   endFrame(): void {
     this.keysJustPressed.clear();
     this.pendingTouchActions.clear();
+    this.rightClickJustPressed = false;
+    this.pendingWeaponCycle = 0;
   }
 
   getMoveVector(): { x: number; y: number } {

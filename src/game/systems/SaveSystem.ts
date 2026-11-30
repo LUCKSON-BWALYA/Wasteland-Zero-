@@ -14,6 +14,8 @@ import type {
   PermanentUpgradeId,
   RunSummary,
   SaveData,
+  SecretArenaId,
+  SecretLocationId,
   WeaponId,
 } from '../types';
 
@@ -132,6 +134,84 @@ export function getPermanentUpgradeCost(
   return def.costs[idx];
 }
 
+export function getDefaultControlSettings(): ControlSettings {
+  return {
+    controlMode: 'auto',
+    autoFire: false,
+    joystickSensitivity: 1.0,
+    showTouchControls: 'auto',
+    mobileLayout: 'standard',
+    controlOpacity: 0.78,
+    hudScale: 1.0,
+    hudVisibility: 'full',
+    showWaveObjective: true,
+    showCombatStats: true,
+    swapSticks: false,
+    hapticsEnabled: true,
+    musicVolume: 0.45,
+    sfxVolume: 0.75,
+    muted: false,
+  };
+}
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, value));
+}
+
+export function normalizeControlSettings(
+  raw?: Partial<ControlSettings>,
+  base: ControlSettings = getDefaultControlSettings(),
+): ControlSettings {
+  const merged = { ...base, ...(raw ?? {}) };
+  // Keep controlMode and legacy showTouchControls synchronized
+  let controlMode = merged.controlMode;
+  let showTouchControls = merged.showTouchControls;
+  if (raw && raw.controlMode !== undefined && raw.showTouchControls === undefined) {
+    showTouchControls =
+      raw.controlMode === 'desktop' ? 'off' : raw.controlMode === 'mobile' ? 'always' : 'auto';
+  } else if (raw && raw.showTouchControls !== undefined && raw.controlMode === undefined) {
+    controlMode =
+      raw.showTouchControls === 'off'
+        ? 'desktop'
+        : raw.showTouchControls === 'always'
+          ? 'mobile'
+          : 'auto';
+  }
+  if (controlMode !== 'auto' && controlMode !== 'desktop' && controlMode !== 'mobile') {
+    controlMode = 'auto';
+  }
+  if (
+    showTouchControls !== 'auto' &&
+    showTouchControls !== 'always' &&
+    showTouchControls !== 'off'
+  ) {
+    showTouchControls =
+      controlMode === 'desktop' ? 'off' : controlMode === 'mobile' ? 'always' : 'auto';
+  }
+
+  return {
+    controlMode,
+    autoFire: Boolean(merged.autoFire),
+    joystickSensitivity: clampNumber(merged.joystickSensitivity, 0.5, 2.0, 1.0),
+    showTouchControls,
+    mobileLayout: merged.mobileLayout === 'compact' ? 'compact' : 'standard',
+    controlOpacity: clampNumber(merged.controlOpacity, 0.35, 1.0, 0.78),
+    hudScale: clampNumber(merged.hudScale, 0.75, 1.25, 1.0),
+    hudVisibility:
+      merged.hudVisibility === 'compact' || merged.hudVisibility === 'minimal'
+        ? merged.hudVisibility
+        : 'full',
+    showWaveObjective: merged.showWaveObjective !== false,
+    showCombatStats: merged.showCombatStats !== false,
+    swapSticks: Boolean(merged.swapSticks),
+    hapticsEnabled: merged.hapticsEnabled !== false,
+    musicVolume: clampNumber(merged.musicVolume, 0, 1, 0.45),
+    sfxVolume: clampNumber(merged.sfxVolume, 0, 1, 0.75),
+    muted: Boolean(merged.muted),
+  };
+}
+
 export function createDefaultSaveData(): SaveData {
   return {
     version: 2,
@@ -156,17 +236,12 @@ export function createDefaultSaveData(): SaveData {
       reserve_ammo: 0,
       precision_optics: 0,
     },
-    settings: {
-      autoFire: false,
-      joystickSensitivity: 1.0,
-      showTouchControls: 'auto',
-      controlOpacity: 0.78,
-      swapSticks: false,
-      hapticsEnabled: true,
-      musicVolume: 0.45,
-      sfxVolume: 0.75,
-      muted: false,
-    },
+    settings: getDefaultControlSettings(),
+    discoveredSecretArenas: [],
+    clearedSecretArenas: [],
+    discoveredSecretLocations: [],
+    collectedFragments: [],
+    secretNpcsMet: [],
     stats: {
       runsPlayed: 0,
       victories: 0,
@@ -208,10 +283,7 @@ export class SaveSystem {
           ...defaults.permanentUpgrades,
           ...(parsed.permanentUpgrades ?? {}),
         },
-        settings: {
-          ...defaults.settings,
-          ...(parsed.settings ?? {}),
-        },
+        settings: normalizeControlSettings(parsed.settings, defaults.settings),
         stats: {
           ...defaults.stats,
           ...(parsed.stats ?? {}),
@@ -230,6 +302,21 @@ export class SaveSystem {
         unlockedWeapons: Array.isArray(parsed.unlockedWeapons)
           ? Array.from(new Set<WeaponId>(['pistol', ...parsed.unlockedWeapons]))
           : defaults.unlockedWeapons,
+        discoveredSecretArenas: Array.isArray(parsed.discoveredSecretArenas)
+          ? Array.from(new Set<SecretArenaId>(parsed.discoveredSecretArenas))
+          : defaults.discoveredSecretArenas,
+        clearedSecretArenas: Array.isArray(parsed.clearedSecretArenas)
+          ? Array.from(new Set<SecretArenaId>(parsed.clearedSecretArenas))
+          : defaults.clearedSecretArenas,
+        discoveredSecretLocations: Array.isArray(parsed.discoveredSecretLocations)
+          ? Array.from(new Set<SecretLocationId>(parsed.discoveredSecretLocations))
+          : defaults.discoveredSecretLocations,
+        collectedFragments: Array.isArray(parsed.collectedFragments)
+          ? Array.from(new Set<string>(parsed.collectedFragments))
+          : defaults.collectedFragments,
+        secretNpcsMet: Array.isArray(parsed.secretNpcsMet)
+          ? Array.from(new Set<string>(parsed.secretNpcsMet))
+          : defaults.secretNpcsMet,
       };
     } catch {
       return defaults;
@@ -261,7 +348,19 @@ export class SaveSystem {
   }
 
   updateSettings(partial: Partial<ControlSettings>): SaveData {
-    this.data.settings = { ...this.data.settings, ...partial };
+    this.data.settings = normalizeControlSettings(partial, this.data.settings);
+    this.save();
+    return this.data;
+  }
+
+  resetControlSettings(): SaveData {
+    const defaults = getDefaultControlSettings();
+    this.data.settings = {
+      ...defaults,
+      musicVolume: this.data.settings.musicVolume,
+      sfxVolume: this.data.settings.sfxVolume,
+      muted: this.data.settings.muted,
+    };
     this.save();
     return this.data;
   }
@@ -415,6 +514,47 @@ export class SaveSystem {
       isNewBest,
       newlyUnlockedVariants,
     };
+  }
+
+  recordSecretArenaDiscovered(id: SecretArenaId): boolean {
+    if (this.data.discoveredSecretArenas.includes(id)) return false;
+    this.data.discoveredSecretArenas.push(id);
+    this.save();
+    return true;
+  }
+
+  recordSecretArenaCleared(id: SecretArenaId): boolean {
+    if (!this.data.discoveredSecretArenas.includes(id)) {
+      this.data.discoveredSecretArenas.push(id);
+    }
+    if (this.data.clearedSecretArenas.includes(id)) {
+      this.save();
+      return false;
+    }
+    this.data.clearedSecretArenas.push(id);
+    this.save();
+    return true;
+  }
+
+  recordDataFragment(fragmentId: string): boolean {
+    if (this.data.collectedFragments.includes(fragmentId)) return false;
+    this.data.collectedFragments.push(fragmentId);
+    this.save();
+    return true;
+  }
+
+  recordSecretNpcMet(npcId: string): boolean {
+    if (this.data.secretNpcsMet.includes(npcId)) return false;
+    this.data.secretNpcsMet.push(npcId);
+    this.save();
+    return true;
+  }
+
+  recordSecretLocationDiscovered(id: SecretLocationId): boolean {
+    if (this.data.discoveredSecretLocations.includes(id)) return false;
+    this.data.discoveredSecretLocations.push(id);
+    this.save();
+    return true;
   }
 
   resetProgress(): SaveData {

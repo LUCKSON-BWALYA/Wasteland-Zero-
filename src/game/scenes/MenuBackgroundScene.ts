@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { REGIONS } from '../data/regions';
+import { ARENA_THEMES } from '../data/regions';
 import { computeWeaponTransform } from '../rendering/WeaponAttachment';
 import { generateArenaLayout } from '../systems/rules';
 
@@ -19,7 +19,7 @@ export class MenuBackgroundScene extends Phaser.Scene {
     this.ashParticles = [];
     this.hazardLights = [];
     const layout = generateArenaLayout('dustlands', 9021);
-    const region = REGIONS[layout.regionId];
+    const region = ARENA_THEMES[layout.regionId];
     const ts = layout.tileSize;
 
     this.cameras.main.setBackgroundColor(region.ambientTint);

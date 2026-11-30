@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { REGION_ORDER, REGIONS } from '../data/regions';
+import { ALL_ARENA_THEME_ORDER, ARENA_THEMES } from '../data/regions';
 import { createPixelSpriteSheet, drawPixelGrid } from './PixelDraw';
 
 export function generateEnvironmentTextures(scene: Phaser.Scene): void {
@@ -12,8 +12,8 @@ function generateRegionTiles(scene: Phaser.Scene): void {
   const size = 44; // 22x22 at 2px pixel scale
   const px = 2;
 
-  for (const id of REGION_ORDER) {
-    const reg = REGIONS[id];
+  for (const id of ALL_ARENA_THEME_ORDER) {
+    const reg = ARENA_THEMES[id];
 
     // 6 seamless 16-bit floor tile variations per region (no outer grid box seams)
     for (let v = 0; v < 6; v++) {
@@ -40,19 +40,31 @@ function generateRegionTiles(scene: Phaser.Scene): void {
       const speckleA =
         id === 'dustlands'
           ? '#32281f'
-          : id === 'toxic_marsh'
+          : id === 'toxic_marsh' || id === 'toxic_nest'
             ? '#1d3023'
-            : id === 'iron_ruins'
+            : id === 'iron_ruins' || id === 'blacksite'
               ? '#242b34'
-              : '#251d2c';
+              : id === 'forgotten_bunker'
+                ? '#2d3328'
+                : id === 'sunken_reactor'
+                  ? '#1a323b'
+                  : id === 'void_chamber'
+                    ? '#2b1b42'
+                    : '#251d2c';
       const speckleB =
         id === 'dustlands'
           ? '#1c1612'
-          : id === 'toxic_marsh'
+          : id === 'toxic_marsh' || id === 'toxic_nest'
             ? '#111b15'
-            : id === 'iron_ruins'
+            : id === 'iron_ruins' || id === 'blacksite'
               ? '#15191f'
-              : '#130e17';
+              : id === 'forgotten_bunker'
+                ? '#151913'
+                : id === 'sunken_reactor'
+                  ? '#0c161a'
+                  : id === 'void_chamber'
+                    ? '#0c0814'
+                    : '#130e17';
 
       ctx.fillStyle = speckleA;
       const seed = (v + 1) * 17 + id.length * 13;
@@ -227,6 +239,136 @@ function generateRegionTiles(scene: Phaser.Scene): void {
           ctx.fillStyle = '#475569';
           ctx.fillRect(14, 18, 14, 2);
         }
+      } else if (id === 'forgotten_bunker') {
+        if (v === 0 || v === 1) {
+          ctx.fillStyle = '#2b3228';
+          ctx.fillRect(6, 8, 32, 26);
+          ctx.fillStyle = '#181c16';
+          ctx.fillRect(10, 20, 24, 2);
+        } else if (v === 2) {
+          ctx.fillStyle = '#171a15';
+          ctx.fillRect(6, 6, 32, 32);
+          ctx.fillStyle = '#4d5946';
+          for (let gy = 10; gy < 34; gy += 6) ctx.fillRect(8, gy, 28, 2);
+        } else if (v === 3) {
+          ctx.fillStyle = '#b45309';
+          for (let sx = 6; sx < 38; sx += 8) ctx.fillRect(sx, 6, 4, 4);
+          ctx.fillStyle = '#2d342a';
+          ctx.fillRect(8, 16, 28, 20);
+        } else if (v === 4) {
+          ctx.fillStyle = '#141813';
+          ctx.fillRect(10, 12, 24, 18);
+          ctx.fillStyle = '#f59e0b';
+          ctx.fillRect(16, 18, 10, 2);
+        } else {
+          ctx.fillStyle = '#333b2f';
+          ctx.fillRect(8, 8, 4, 4);
+          ctx.fillRect(32, 32, 4, 4);
+        }
+      } else if (id === 'toxic_nest') {
+        if (v === 0 || v === 1) {
+          ctx.fillStyle = '#1d3624';
+          ctx.fillRect(8, 10, 26, 22);
+          ctx.fillStyle = '#4d7c0f';
+          ctx.fillRect(14, 16, 12, 8);
+        } else if (v === 2) {
+          ctx.fillStyle = '#14331b';
+          ctx.fillRect(8, 8, 28, 28);
+          ctx.fillStyle = '#84cc16';
+          ctx.fillRect(14, 14, 14, 12);
+          ctx.fillStyle = '#ecfccb';
+          ctx.fillRect(18, 18, 6, 4);
+        } else if (v === 3) {
+          ctx.fillStyle = '#294831';
+          ctx.fillRect(10, 12, 24, 18);
+          ctx.fillStyle = '#112216';
+          ctx.fillRect(14, 16, 16, 4);
+        } else {
+          ctx.fillStyle = '#365314';
+          ctx.fillRect(12, 12, 6, 6);
+          ctx.fillRect(26, 24, 6, 6);
+          ctx.fillStyle = '#bef264';
+          ctx.fillRect(14, 14, 2, 2);
+          ctx.fillRect(28, 26, 2, 2);
+        }
+      } else if (id === 'blacksite') {
+        if (v === 0 || v === 1) {
+          ctx.fillStyle = '#1e2b3b';
+          ctx.fillRect(8, 8, 28, 28);
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(10, 10, 24, 24);
+          ctx.fillStyle = '#27384d';
+          ctx.fillRect(12, 12, 20, 20);
+        } else if (v === 2) {
+          ctx.fillStyle = '#0c131d';
+          ctx.fillRect(16, 0, 12, size);
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(21, 2, 2, size - 4);
+        } else if (v === 3) {
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(6, 6, 32, 32);
+          ctx.fillStyle = '#334155';
+          for (let gy = 8; gy < 36; gy += 6) ctx.fillRect(8, gy, 28, 2);
+        } else {
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(10, 10, 24, 24);
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(12, 12, 4, 2);
+          ctx.fillRect(28, 28, 4, 2);
+        }
+      } else if (id === 'sunken_reactor') {
+        if (v === 0 || v === 1) {
+          ctx.fillStyle = '#182e36';
+          ctx.fillRect(8, 10, 28, 24);
+          ctx.fillStyle = '#0e1d22';
+          ctx.fillRect(12, 14, 20, 16);
+        } else if (v === 2) {
+          ctx.fillStyle = '#082f49';
+          ctx.fillRect(6, 14, 32, 14);
+          ctx.fillStyle = '#22d3ee';
+          ctx.fillRect(10, 18, 24, 4);
+          ctx.fillStyle = '#cffafe';
+          ctx.fillRect(14, 19, 10, 2);
+        } else if (v === 3) {
+          ctx.fillStyle = '#1e3a44';
+          ctx.fillRect(8, 8, 28, 28);
+          ctx.fillStyle = '#06b6d4';
+          ctx.fillRect(12, 12, 4, 4);
+          ctx.fillRect(28, 28, 4, 4);
+        } else {
+          ctx.fillStyle = '#122229';
+          ctx.fillRect(10, 12, 24, 18);
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(16, 20, 12, 2);
+        }
+      } else if (id === 'void_chamber') {
+        if (v === 0 || v === 1) {
+          ctx.fillStyle = '#221536';
+          ctx.fillRect(10, 10, 24, 24);
+          ctx.fillStyle = '#0e0817';
+          ctx.fillRect(14, 14, 16, 16);
+          ctx.fillStyle = '#4c1d95';
+          ctx.fillRect(18, 18, 8, 8);
+        } else if (v === 2) {
+          ctx.fillStyle = '#0c0614';
+          ctx.fillRect(8, 8, 28, 28);
+          ctx.fillStyle = '#c084fc';
+          ctx.fillRect(14, 14, 4, 4);
+          ctx.fillRect(26, 24, 4, 4);
+          ctx.fillStyle = '#f5d0fe';
+          ctx.fillRect(20, 18, 4, 4);
+        } else if (v === 3) {
+          ctx.fillStyle = '#2e1065';
+          ctx.fillRect(6, 18, 32, 6);
+          ctx.fillStyle = '#a855f7';
+          ctx.fillRect(10, 20, 24, 2);
+        } else {
+          ctx.fillStyle = '#1a1029';
+          ctx.fillRect(8, 8, 28, 28);
+          ctx.fillStyle = '#7e22ce';
+          ctx.fillRect(12, 12, 4, 2);
+          ctx.fillRect(28, 28, 4, 2);
+        }
       } else {
         // reactor_core
         if (v === 0 || v === 1) {
@@ -398,7 +540,14 @@ function generateRegionTiles(scene: Phaser.Scene): void {
         D: reg.floorSecondary,
         h: reg.hazardColor,
         B: reg.ambientTint,
-        l: id === 'toxic_marsh' ? '#bef264' : id === 'iron_ruins' ? '#bae6fd' : '#fde047',
+        l:
+          id === 'toxic_marsh' || id === 'toxic_nest'
+            ? '#bef264'
+            : id === 'iron_ruins' || id === 'blacksite' || id === 'sunken_reactor'
+              ? '#bae6fd'
+              : id === 'void_chamber'
+                ? '#f5d0fe'
+                : '#fde047',
         w: '#ffffff',
       },
       3,
@@ -772,6 +921,280 @@ function generatePropsAndDecor(scene: Phaser.Scene): void {
     { o: '#090b0c', Y: '#fef08a', M: '#d97706', c: '#38bdf8', d: '#451a03', D: '#291002' },
     3,
   );
+
+  // Secret Arena Decor Props (3 per hidden arena)
+  const secretDecorThemes: Array<{
+    id: string;
+    A: string;
+    B: string;
+    C: string;
+  }> = [
+    { id: 'forgotten_bunker', A: '#64748b', B: '#f59e0b', C: '#3f4739' },
+    { id: 'toxic_nest', A: '#22c55e', B: '#bef264', C: '#14532d' },
+    { id: 'blacksite', A: '#475569', B: '#38bdf8', C: '#1e293b' },
+    { id: 'sunken_reactor', A: '#23424c', B: '#22d3ee', C: '#0e7490' },
+    { id: 'void_chamber', A: '#581c87', B: '#e879f9', C: '#2e1065' },
+  ];
+  for (const st of secretDecorThemes) {
+    drawPixelGrid(
+      scene,
+      `decor_${st.id}_0`,
+      [
+        '..oooooooo..',
+        '.oAAAAAAAAo.',
+        'oAABBBBBBAAo',
+        'oACCCCCCCCBo',
+        '.oooooooooo.',
+      ],
+      { o: '#090b0c', A: st.A, B: st.B, C: st.C },
+      2,
+    );
+    drawPixelGrid(
+      scene,
+      `decor_${st.id}_1`,
+      [
+        '...oooo...',
+        '.ooBBBBoo.',
+        'oBBAAAABBo',
+        'oBCCCCCCBo',
+        '.oooooooo.',
+      ],
+      { o: '#090b0c', A: st.A, B: st.B, C: st.C },
+      2,
+    );
+    drawPixelGrid(
+      scene,
+      `decor_${st.id}_2`,
+      [
+        'oooooooooo',
+        'oCCBBBBCCo',
+        'oAAAAAAAAo',
+        'oooooooooo',
+      ],
+      { o: '#090b0c', A: st.A, B: st.B, C: st.C },
+      2,
+    );
+  }
+
+  // Hidden Switch (inactive amber/red vs active lime)
+  drawPixelGrid(
+    scene,
+    'prop_hidden_switch_off',
+    [
+      '...oooooooo...',
+      '..oSSSSSSSSo..',
+      '.oSSrrrrrrSSo.',
+      '.oSrWWWWWWrrSo',
+      '.oSSrrrrrrSSo.',
+      '..oDDDDDDDDo..',
+      '...oooooooo...',
+    ],
+    { o: '#090b0c', S: '#64748b', D: '#334155', r: '#ef4444', W: '#fca5a5' },
+    3,
+  );
+  drawPixelGrid(
+    scene,
+    'prop_hidden_switch_on',
+    [
+      '...oooooooo...',
+      '..oSSSSSSSSo..',
+      '.oSSggggggSSo.',
+      '.oSgWWWWWWggSo',
+      '.oSSggggggSSo.',
+      '..oDDDDDDDDo..',
+      '...oooooooo...',
+    ],
+    { o: '#090b0c', S: '#64748b', D: '#334155', g: '#22c55e', W: '#bef264' },
+    3,
+  );
+
+  // Keycard Security Door (44x44 armored bulkhead with cyan/amber card reader)
+  if (!scene.textures.exists('prop_keycard_door')) {
+    const tex = scene.textures.createCanvas('prop_keycard_door', 44, 44);
+    if (tex) {
+      const ctx = tex.getContext();
+      ctx.imageSmoothingEnabled = false;
+      ctx.fillStyle = '#090b0c';
+      ctx.fillRect(0, 0, 44, 44);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(2, 2, 40, 40);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(4, 4, 36, 8);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(6, 14, 32, 24);
+      // Hazard stripes
+      ctx.fillStyle = '#f59e0b';
+      for (let x = 6; x < 38; x += 8) {
+        ctx.fillRect(x, 34, 4, 4);
+      }
+      // Card reader panel
+      ctx.fillStyle = '#090b0c';
+      ctx.fillRect(16, 16, 12, 12);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(18, 18, 8, 6);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(20, 25, 4, 2);
+      tex.refresh();
+    }
+  }
+
+  // Environmental Clue Beacon (flickering terminal sign pointing toward secrets)
+  drawPixelGrid(
+    scene,
+    'prop_clue_beacon',
+    [
+      '...oooooo...',
+      '..oSSSSSSo..',
+      '.oSccccccSo.',
+      '.oScWWWWcSo.',
+      '.oSccccccSo.',
+      '..oDDDDDDo..',
+      '....oDDo....',
+      '....oooo....',
+    ],
+    { o: '#090b0c', S: '#475569', D: '#1e293b', c: '#0ea5e9', W: '#fef08a' },
+    3,
+  );
+
+  // Secret Boss Altar / Rift Seal
+  drawPixelGrid(
+    scene,
+    'prop_boss_altar',
+    [
+      '....oooooo....',
+      '..ooPPPPPPoo..',
+      '.oPPccccccPPo.',
+      'oPPcWWWWWWcPPo',
+      'oPPcWrrrrWcPPo',
+      '.oPPccccccPPo.',
+      '..ooPPPPPPoo..',
+      '....oooooo....',
+    ],
+    { o: '#090b0c', P: '#581c87', c: '#c084fc', W: '#fef08a', r: '#ef4444' },
+    3,
+  );
+
+  // Secret Teleporter (4-frame animated violet/cyan dimensional pad)
+  const tpFrames: string[][] = [
+    [
+      '....oooooooo....',
+      '..ooPPPPPPPPoo..',
+      '.oPPccccccccPPo.',
+      'oPPccWWWWWWccPPo',
+      'oPcWWPPPPPPWWcPo',
+      'oPcWWPccccPWWcPo',
+      'oPcWWPPPPPPWWcPo',
+      'oPPccWWWWWWccPPo',
+      '.oPPccccccccPPo.',
+      '..ooPPPPPPPPoo..',
+      '....oooooooo....',
+    ],
+    [
+      '....oooooooo....',
+      '..ooPPPPPPPPoo..',
+      '.oPPWWWWWWWWPPo.',
+      'oPPWWccccccWWPPo',
+      'oPWccPPPPPPccWPo',
+      'oPWccPWWWWPccWPo',
+      'oPWccPPPPPPccWPo',
+      'oPPWWccccccWWPPo',
+      '.oPPWWWWWWWWPPo.',
+      '..ooPPPPPPPPoo..',
+      '....oooooooo....',
+    ],
+    [
+      '....oooooooo....',
+      '..ooPPPPPPPPoo..',
+      '.oPccWWWWWWccPPo',
+      'oPPcWPPPPPPWcPPo',
+      'oPcWPccccccPWcPo',
+      'oPcWPcWWWWcPWcPo',
+      'oPcWPccccccPWcPo',
+      'oPPcWPPPPPPWcPPo',
+      '.oPccWWWWWWccPPo',
+      '..ooPPPPPPPPoo..',
+      '....oooooooo....',
+    ],
+    [
+      '....oooooooo....',
+      '..ooPPPPPPPPoo..',
+      '.oPWWccccccWWPPo',
+      'oPPWcPPPPPPcWPPo',
+      'oPWcPWWWWWWPcWPo',
+      'oPWcPWccccWPcWPo',
+      'oPWcPWWWWWWPcWPo',
+      'oPPWcPPPPPPcWPPo',
+      '.oPWWccccccWWPPo',
+      '..ooPPPPPPPPoo..',
+      '....oooooooo....',
+    ],
+  ];
+  createPixelSpriteSheet(
+    scene,
+    'sheet_secret_teleporter',
+    tpFrames,
+    { o: '#090b0c', P: '#6b21a8', c: '#c084fc', W: '#f5d0fe' },
+    3,
+  );
+
+  // Pickups: Keycard & Collectible Data Fragment
+  drawPixelGrid(
+    scene,
+    'pickup_keycard',
+    [
+      '.oooooooooo.',
+      'oYYYYYYYYYYo',
+      'oYYccccccYYo',
+      'oYYYYYYYYYYo',
+      'oYYddddddYYo',
+      '.oooooooooo.',
+    ],
+    { o: '#090b0c', Y: '#fbbf24', c: '#38bdf8', d: '#78350f' },
+    2,
+  );
+  drawPixelGrid(
+    scene,
+    'pickup_data_fragment',
+    [
+      '...oooooo...',
+      '..oCCCCCCo..',
+      '.oCCWWWWCCo.',
+      'oCCWccccWCCo',
+      '.oCCWWWWCCo.',
+      '..oCCCCCCo..',
+      '...oooooo...',
+    ],
+    { o: '#090b0c', C: '#0284c7', c: '#7dd3fc', W: '#ffffff' },
+    2,
+  );
+
+  // Rare NPC Sprites (Kael, Vance, Orlov)
+  const npcs: Array<{ id: string; hood: string; coat: string; accent: string }> = [
+    { id: 'kael', hood: '#0284c7', coat: '#1e293b', accent: '#7dd3fc' },
+    { id: 'vance', hood: '#b45309', coat: '#3f3f46', accent: '#fbbf24' },
+    { id: 'orlov', hood: '#6b21a8', coat: '#312e81', accent: '#e879f9' },
+  ];
+  for (const npc of npcs) {
+    drawPixelGrid(
+      scene,
+      `npc_${npc.id}`,
+      [
+        '...oooooo...',
+        '..oHHHHHHo..',
+        '.oHddddddHo.',
+        '.oHdWWddWHo.',
+        '..oHHHHHHo..',
+        '.ooCCCCCCoo.',
+        'oCCAAAAAAACo',
+        'oCCCCCCCCCCo',
+        '..oCC..CCo..',
+        '..oCC..CCo..',
+        '..ooo..ooo..',
+      ],
+      { o: '#090b0c', H: npc.hood, C: npc.coat, A: npc.accent, d: '#1e293b', W: '#ffffff' },
+      3,
+    );
+  }
 }
 
 function generateGroundDecalsAndPortal(scene: Phaser.Scene): void {

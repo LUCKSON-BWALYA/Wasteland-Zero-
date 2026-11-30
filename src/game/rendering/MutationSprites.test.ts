@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { MUTATION_LIST } from '../data/mutations';
 import { MUTATION_GRIDS, MUTATION_PALETTE } from './MutationSprites';
 
-test('Phase 3 mutation artwork covers all 10 mutations with valid 16x16 pixel grids', () => {
-  assert.equal(MUTATION_LIST.length, 10);
+test('Mutation artwork covers all 15 mutations with valid 16x16 pixel grids', () => {
+  assert.equal(MUTATION_LIST.length, 15);
 
   for (const m of MUTATION_LIST) {
     assert.ok(['Combat', 'Survival', 'Utility'].includes(m.category), `Invalid category for ${m.id}`);

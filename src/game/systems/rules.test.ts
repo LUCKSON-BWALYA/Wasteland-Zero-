@@ -3,6 +3,16 @@ import assert from 'node:assert/strict';
 import { CHARACTER_LIST, CHARACTER_VARIANTS, EVOLUTION_COSTS } from '../data/characters';
 import { BOSSES, ENEMIES } from '../data/enemies';
 import {
+  computeCodexProgress,
+  DATA_FRAGMENTS,
+  evaluateSecretArenaAccess,
+  pickSecretArenaForWave,
+  SECRET_ARENAS,
+  SECRET_ARENA_ORDER,
+  SECRET_LOCATIONS,
+  SECRET_NPCS,
+} from '../data/secrets';
+import {
   advanceMutationCharge,
   calculateProjectileDamage,
   calculateWaveClearScrapBonus,
@@ -17,7 +27,12 @@ import {
   rollMutationChoices,
   rollWeaponRarity,
 } from './rules';
-import { getPermanentUpgradeCost, PERMANENT_UPGRADES } from './SaveSystem';
+import {
+  createDefaultSaveData,
+  getPermanentUpgradeCost,
+  PERMANENT_UPGRADES,
+  SaveSystem,
+} from './SaveSystem';
 
 test('generateArenaLayout guarantees open spawn clearing and bounded coordinates', () => {
   const layout = generateArenaLayout('dustlands', 42);
@@ -297,3 +312,206 @@ test('Phase 4 advanceMutationCharge banks single and multi-level charges cleanly
   assert.ok(multi.xp < multi.xpToNext);
   assert.equal(multi.level, 1 + multi.gainedCharges);
 });
+
+test('Hidden Arenas: 5 secret arenas, unique bosses/enemies, 10 fragments, 3 NPCs, and access progression', () => {
+  assert.equal(SECRET_ARENA_ORDER.length, 5);
+  assert.equal(DATA_FRAGMENTS.length, 10);
+  assert.equal(SECRET_NPCS.length, 3);
+
+  const uniqueBosses = new Set<string>();
+  for (const id of SECRET_ARENA_ORDER) {
+    const def = SECRET_ARENAS[id];
+    assert.ok(def, `Missing secret arena ${id}`);
+    assert.ok(BOSSES[def.bossId], `Missing boss ${def.bossId}`);
+    uniqueBosses.add(def.bossId);
+    for (const enemyId of def.enemyPool) {
+      assert.ok(ENEMIES[enemyId], `Missing enemy ${enemyId}`);
+    }
+  }
+  assert.equal(uniqueBosses.size, 5);
+
+  const baseSave = createDefaultSaveData();
+  const baseCtx = {
+    save: baseSave,
+    characterId: 'raven' as const,
+    variantId: 'raven_standard',
+    wave: 1,
+    equippedWeaponIds: ['revolver' as const],
+  };
+
+  assert.equal(evaluateSecretArenaAccess('forgotten_bunker', baseCtx).unlocked, true);
+  assert.equal(evaluateSecretArenaAccess('toxic_nest', baseCtx).unlocked, false);
+  assert.equal(evaluateSecretArenaAccess('blacksite', baseCtx).unlocked, false);
+  assert.equal(evaluateSecretArenaAccess('sunken_reactor', baseCtx).unlocked, false);
+  assert.equal(evaluateSecretArenaAccess('void_chamber', baseCtx).unlocked, false);
+
+  // Character / item / discovery unlocks
+  assert.equal(
+    evaluateSecretArenaAccess('toxic_nest', { ...baseCtx, characterId: 'toxin' }).unlocked,
+    true,
+  );
+  assert.equal(
+    evaluateSecretArenaAccess('blacksite', { ...baseCtx, characterId: 'unit09' }).unlocked,
+    true,
+  );
+  assert.equal(
+    evaluateSecretArenaAccess('sunken_reactor', {
+      ...baseCtx,
+      equippedWeaponIds: ['plasma_rifle'],
+    }).unlocked,
+    true,
+  );
+  assert.equal(
+    evaluateSecretArenaAccess('void_chamber', {
+      ...baseCtx,
+      save: {
+        ...baseSave,
+        discoveredSecretArenas: ['forgotten_bunker', 'toxic_nest'],
+      },
+    }).unlocked,
+    true,
+  );
+
+  // pickSecretArenaForWave always yields an unlocked arena
+  const picked = pickSecretArenaForWave(1, 99, baseCtx);
+  assert.equal(picked, 'forgotten_bunker');
+});
+
+test('Hidden Arenas: layouts guarantee reachable secret doors, switches, passages, teleporters, and altars', () => {
+  for (const normalRegion of ['dustlands', 'toxic_marsh', 'iron_ruins', 'reactor_core'] as const) {
+    const layout = generateArenaLayout(normalRegion, 777);
+    assert.ok(layout.secretRoom, `${normalRegion} should generate secretRoom`);
+    assert.ok(layout.concealedPassage, `${normalRegion} should generate concealedPassage`);
+    assert.ok(layout.keycardDoor, `${normalRegion} should generate keycardDoor`);
+    assert.ok(layout.hiddenSwitch, `${normalRegion} should generate hiddenSwitch`);
+    assert.ok(layout.clueBeacon, `${normalRegion} should generate clueBeacon`);
+    assert.ok(layout.secretTeleporter, `${normalRegion} should generate secretTeleporter`);
+    assert.ok(layout.npcPoint, `${normalRegion} should generate npcPoint`);
+    assert.ok(layout.fragmentPoint, `${normalRegion} should generate fragmentPoint`);
+    assert.equal(layout.tiles[layout.hiddenSwitch!.ty][layout.hiddenSwitch!.tx], 'floor');
+    assert.equal(layout.tiles[layout.secretTeleporter!.ty][layout.secretTeleporter!.tx], 'floor');
+    assert.equal(layout.tiles[layout.clueBeacon!.ty][layout.clueBeacon!.tx], 'floor');
+  }
+
+  for (const secretId of SECRET_ARENA_ORDER) {
+    const layout = generateArenaLayout(secretId, 1234);
+    assert.equal(layout.regionId, secretId);
+    assert.ok(layout.bossAltarPoint, `${secretId} should generate bossAltarPoint`);
+    assert.ok(layout.fragmentPoint, `${secretId} should generate fragmentPoint`);
+    assert.equal(layout.tiles[layout.bossAltarPoint!.ty][layout.bossAltarPoint!.tx], 'floor');
+    assert.equal(layout.tiles[layout.playerSpawn.ty][layout.playerSpawn.tx], 'floor');
+  }
+});
+
+test('SaveSystem persists and resets discovered secret arenas, fragments, and NPCs', () => {
+  const store = new Map<string, string>();
+  const prevStorage = globalThis.localStorage;
+  (globalThis as unknown as { localStorage: Storage }).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    clear: () => store.clear(),
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
+    get length() {
+      return store.size;
+    },
+  };
+
+  try {
+    const sys = new SaveSystem();
+    assert.equal(sys.recordSecretArenaDiscovered('forgotten_bunker'), true);
+    assert.equal(sys.recordSecretArenaDiscovered('forgotten_bunker'), false);
+    assert.equal(sys.recordSecretArenaCleared('forgotten_bunker'), true);
+    assert.equal(sys.recordSecretLocationDiscovered('breakable_wall'), true);
+    assert.equal(sys.recordSecretLocationDiscovered('breakable_wall'), false);
+    assert.equal(sys.recordSecretLocationDiscovered('hidden_switch'), true);
+    assert.equal(sys.recordDataFragment('frag_01_bunker_manifest'), true);
+    assert.equal(sys.recordSecretNpcMet('kael'), true);
+
+    const reloaded = new SaveSystem();
+    const d = reloaded.getData();
+    assert.deepEqual(d.discoveredSecretArenas, ['forgotten_bunker']);
+    assert.deepEqual(d.clearedSecretArenas, ['forgotten_bunker']);
+    assert.deepEqual(d.discoveredSecretLocations, ['breakable_wall', 'hidden_switch']);
+    assert.deepEqual(d.collectedFragments, ['frag_01_bunker_manifest']);
+    assert.deepEqual(d.secretNpcsMet, ['kael']);
+
+    const codex = computeCodexProgress(d);
+    assert.equal(SECRET_LOCATIONS.length, 8);
+    assert.equal(codex.arenasDiscovered, 1);
+    assert.equal(codex.arenasCleared, 1);
+    assert.equal(codex.locationsDiscovered, 2);
+    assert.equal(codex.fragmentsCollected, 1);
+    assert.equal(codex.npcsMet, 1);
+    assert.ok(codex.overallPercent > 0 && codex.overallPercent < 100);
+
+    reloaded.resetProgress();
+    assert.equal(reloaded.getData().discoveredSecretArenas.length, 0);
+    assert.equal(reloaded.getData().discoveredSecretLocations.length, 0);
+    assert.equal(reloaded.getData().collectedFragments.length, 0);
+  } finally {
+    (globalThis as unknown as { localStorage: Storage }).localStorage = prevStorage;
+  }
+});
+
+test('SaveSystem persists HUD/Control settings, clamps ranges, and restores defaults cleanly', () => {
+  const store = new Map<string, string>();
+  const prevStorage = globalThis.localStorage;
+  (globalThis as unknown as { localStorage: Storage }).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    clear: () => store.clear(),
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
+    get length() {
+      return store.size;
+    },
+  };
+
+  try {
+    const sys = new SaveSystem();
+    const updated = sys.updateSettings({
+      controlMode: 'mobile',
+      hudScale: 1.9,
+      hudVisibility: 'compact',
+      showWaveObjective: false,
+      showCombatStats: false,
+      swapSticks: true,
+      autoFire: true,
+      controlOpacity: 0.1,
+      musicVolume: 0.25,
+      muted: true,
+    });
+
+    assert.equal(updated.settings.controlMode, 'mobile');
+    assert.equal(updated.settings.showTouchControls, 'always');
+    assert.equal(updated.settings.hudScale, 1.25);
+    assert.equal(updated.settings.controlOpacity, 0.35);
+    assert.equal(updated.settings.hudVisibility, 'compact');
+    assert.equal(updated.settings.showWaveObjective, false);
+
+    // Restore Default Controls resets control/HUD preferences while keeping audio levels
+    const restored = sys.resetControlSettings();
+    assert.equal(restored.settings.controlMode, 'auto');
+    assert.equal(restored.settings.showTouchControls, 'auto');
+    assert.equal(restored.settings.hudScale, 1.0);
+    assert.equal(restored.settings.hudVisibility, 'full');
+    assert.equal(restored.settings.showWaveObjective, true);
+    assert.equal(restored.settings.showCombatStats, true);
+    assert.equal(restored.settings.swapSticks, false);
+    assert.equal(restored.settings.autoFire, false);
+    assert.equal(restored.settings.musicVolume, 0.25);
+    assert.equal(restored.settings.muted, true);
+  } finally {
+    (globalThis as unknown as { localStorage: Storage }).localStorage = prevStorage;
+  }
+});
+
