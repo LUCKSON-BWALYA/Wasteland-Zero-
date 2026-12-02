@@ -83,7 +83,9 @@ export type WeaponId =
   | 'railgun'
   | 'cryo_blaster'
   | 'energy_cannon'
-  | 'void_splitter';
+  | 'void_splitter'
+  | 'chrono_carbine'
+  | 'singularity_lance';
 
 export type WeaponRarity =
   | 'common'
@@ -176,10 +178,111 @@ export interface CharacterDef {
   accentColor: string;
 }
 
+export type WeaponCategory =
+  | 'pistol'
+  | 'smg'
+  | 'shotgun'
+  | 'rifle'
+  | 'sniper'
+  | 'heavy'
+  | 'flame'
+  | 'energy';
+
+export type WeaponUpgradeStatKey =
+  | 'damage'
+  | 'fireRate'
+  | 'accuracy'
+  | 'reloadSpeed'
+  | 'magCapacity'
+  | 'critDamage'
+  | 'projectileSpeed'
+  | 'stability'
+  | 'range';
+
+export type WeaponAttachmentSlot =
+  | 'optic'
+  | 'barrel'
+  | 'magazine'
+  | 'grip'
+  | 'special_mod';
+
+export type WeaponAttachmentId =
+  | 'red_dot'
+  | 'holo_sight'
+  | 'tactical_scope'
+  | 'adv_sniper_scope'
+  | 'suppressor'
+  | 'extended_barrel'
+  | 'precision_barrel'
+  | 'heavy_barrel'
+  | 'compensator'
+  | 'extended_mag'
+  | 'quick_reload_mag'
+  | 'high_cap_mag'
+  | 'specialized_ammo_mag'
+  | 'tactical_grip'
+  | 'vertical_grip'
+  | 'stabilizing_grip'
+  | 'heavy_combat_grip'
+  | 'ap_rounds'
+  | 'incendiary_rounds'
+  | 'cryo_rounds'
+  | 'electrical_ammo'
+  | 'crit_module'
+  | 'recoil_module';
+
+export type EquippedAttachmentsMap = Partial<Record<WeaponAttachmentSlot, WeaponAttachmentId>>;
+
+export interface WeaponBuildConfig {
+  id: string;
+  name: string;
+  attachments: EquippedAttachmentsMap;
+  createdAt: number;
+}
+
+export interface WeaponProgressState {
+  level: number; // 1..5
+  statRanks: Partial<Record<WeaponUpgradeStatKey, number>>;
+  attachments: EquippedAttachmentsMap;
+  savedBuilds: WeaponBuildConfig[];
+  activeBuildId: string | null;
+}
+
+export type SpecialWeaponId =
+  | 'thunder_hammer'
+  | 'leopard_fire_crossbow'
+  | 'void_reaper'
+  | 'frostbite_cannon'
+  | 'apocalypse';
+
+export type SpecialWeaponDiscoveryState = 'unknown' | 'discovered' | 'unlocked';
+
+export interface WeaponMaterials {
+  weaponParts: number;
+  advancedComponents: number;
+  energyCores: number;
+}
+
+export interface SpecialWeaponChallengeProgress {
+  bossKills: number;
+  electricKillsOrHits: number;
+  critKills: number;
+  voidOrSecretSurvived: number;
+  cryoShatterHits: number;
+  highWaveOrReactorCleared: number;
+}
+
+export interface SpecialWeaponSaveEntry {
+  state: SpecialWeaponDiscoveryState;
+  level: number; // 1..5 once unlocked
+  fragments: number; // 0..5+
+}
+
 export interface WeaponDef {
   id: WeaponId;
   name: string;
   role: string;
+  category: WeaponCategory;
   ammoType: AmmoType;
   damage: number;
   fireRate: number; // shots per second
@@ -206,6 +309,8 @@ export interface WeaponDef {
   statusProcs?: StatusApplicationInput[];
   color: string;
   unlockCost: number;
+  isLoopHidden?: boolean;
+  loopUnlockRequirement?: number;
 }
 
 export interface WeaponInstance {
@@ -215,6 +320,10 @@ export interface WeaponInstance {
   reserveAmmo: number;
   reloading: boolean;
   reloadProgress: number; // 0..1
+  isTemporarySpecial?: boolean;
+  specialWeaponId?: SpecialWeaponId;
+  finiteCharges?: number;
+  maxFiniteCharges?: number;
 }
 
 export type EnemyMovementPolicy =
@@ -355,14 +464,43 @@ export interface SecretLocationDef {
 
 export type ControlMode = 'auto' | 'desktop' | 'mobile';
 export type HudVisibilityMode = 'full' | 'compact' | 'minimal';
-export type MobileControlLayout = 'standard' | 'compact';
+export type MobileControlLayout = 'standard' | 'compact' | 'custom';
+
+export type KeyBindAction =
+  | 'moveUp'
+  | 'moveDown'
+  | 'moveLeft'
+  | 'moveRight'
+  | 'reload'
+  | 'dash'
+  | 'interact'
+  | 'switchWeapon'
+  | 'special'
+  | 'pause';
+
+export type KeyBindingsConfig = Record<KeyBindAction, string>;
+
+export type MobileControlId =
+  | 'moveStick'
+  | 'aimStick'
+  | 'fire'
+  | 'reload'
+  | 'switch'
+  | 'dash'
+  | 'special'
+  | 'interact';
+
+export type MobileControlOffsets = Partial<Record<MobileControlId, { x: number; y: number }>>;
 
 export interface ControlSettings {
   controlMode: ControlMode;
   autoFire: boolean;
+  autoPickupWeapons: boolean;
   joystickSensitivity: number; // 0.5 .. 2.0
   showTouchControls: 'auto' | 'always' | 'off';
   mobileLayout: MobileControlLayout;
+  mobileButtonScale: number; // 0.75 .. 1.35
+  mobileButtonOffsets: MobileControlOffsets;
   controlOpacity: number; // 0.35 .. 1.0
   hudScale: number; // 0.75 .. 1.25
   hudVisibility: HudVisibilityMode;
@@ -370,6 +508,7 @@ export interface ControlSettings {
   showCombatStats: boolean;
   swapSticks: boolean;
   hapticsEnabled: boolean;
+  keyBindings: KeyBindingsConfig;
   musicVolume: number; // 0 .. 1
   sfxVolume: number; // 0 .. 1
   muted: boolean;
@@ -390,10 +529,17 @@ export interface PermanentUpgradesState {
 export interface SaveData {
   version: number;
   scrap: number;
+  materials: WeaponMaterials;
   selectedCharacter: CharacterId;
   selectedMode: GameMode;
   unlockedCharacters: CharacterId[];
   unlockedWeapons: WeaponId[];
+  unlockedLoopAbilities: CharacterId[];
+  unlockedAttachments: WeaponAttachmentId[];
+  weaponProgression: Partial<Record<WeaponId, WeaponProgressState>>;
+  equippedSpecialWeapon: SpecialWeaponId | null;
+  specialWeapons: Partial<Record<SpecialWeaponId, SpecialWeaponSaveEntry>>;
+  specialChallenges: SpecialWeaponChallengeProgress;
   selectedVariants: Partial<Record<CharacterId, string>>;
   unlockedVariants: string[];
   survivorRanks: Partial<Record<CharacterId, number>>;
@@ -411,6 +557,7 @@ export interface SaveData {
     bossesDefeated: number;
     highScore: number;
     bestWave: number;
+    bestLoop: number;
     bestSurvivalSeconds: number;
   };
 }
@@ -426,6 +573,28 @@ export interface HUDWeaponSnapshot {
   reloading: boolean;
   reloadProgress: number;
   ammoType: AmmoType;
+  upgradeLevel?: number;
+  attachments?: EquippedAttachmentsMap;
+  isTemporarySpecial?: boolean;
+  specialWeaponId?: SpecialWeaponId;
+  specialAccentColor?: string;
+  finiteCharges?: number;
+  maxFiniteCharges?: number;
+}
+
+export interface HUDSpecialWeaponSnapshot {
+  id: SpecialWeaponId;
+  name: string;
+  categoryLabel: string;
+  accentColor: string;
+  level: number;
+  cooldown: number;
+  maxCooldown: number;
+  charges: number;
+  maxCharges: number;
+  heat: number; // 0..100 (for Apocalypse instability/heat)
+  overheated: boolean;
+  resourceLabel: string;
 }
 
 export interface HUDBossSnapshot {
@@ -435,6 +604,13 @@ export interface HUDBossSnapshot {
   hp: number;
   maxHp: number;
   phase: number;
+  accentColor: string;
+}
+
+export interface HUDNearbyPrompt {
+  kind: 'weapon' | 'shrine' | 'extract' | 'rift';
+  label: string;
+  keyLabel: string;
   accentColor: string;
 }
 
@@ -448,6 +624,9 @@ export interface HUDStateSnapshot {
   level: number;
   pendingMutations: number;
   wave: number;
+  loopCount?: number;
+  loopUniverseName?: string | null;
+  loopAnomalyName?: string | null;
   regionId: ArenaThemeId;
   regionName: string;
   activeSecretArena?: {
@@ -465,6 +644,8 @@ export interface HUDStateSnapshot {
   scrapEarned: number;
   kills: number;
   elapsedSeconds: number;
+  comboCount?: number;
+  overdriveActive?: boolean;
   specialCooldown: number;
   specialMaxCooldown: number;
   specialName: string;
@@ -472,6 +653,7 @@ export interface HUDStateSnapshot {
   dashMaxCooldown: number;
   activeSlot: 0 | 1;
   weapons: [HUDWeaponSnapshot, HUDWeaponSnapshot | null];
+  nearbyPrompt?: HUDNearbyPrompt | null;
   mutations: Partial<Record<MutationId, number>>;
   boss: HUDBossSnapshot | null;
   bannerText: string | null;
@@ -503,14 +685,20 @@ export interface RunSummary {
   variantId?: string;
   regionName: string;
   wave: number;
+  loopCount?: number;
   level: number;
   kills: number;
   bossesDefeated: number;
   score: number;
   scrapEarned: number;
+  materialsEarned?: Partial<WeaponMaterials>;
   elapsedSeconds: number;
   highScore: number;
   isNewBest: boolean;
   bossHpRemainingPct?: number;
   newlyUnlockedVariants?: string[];
+  newlyDiscoveredSpecials?: SpecialWeaponId[];
+  newlyUnlockedHiddenWeapons?: WeaponId[];
+  newlyUnlockedLoopAbilities?: CharacterId[];
+  achievementsEarned?: string[];
 }

@@ -11,13 +11,32 @@ import {
   type SecretAccessContext,
 } from '../data/secrets';
 import { RARITY_MULTIPLIERS, WEAPONS, WEAPON_LIST } from '../data/weapons';
+import { computeModifiedWeaponStats } from '../data/weaponProgression';
+import {
+  SPECIAL_WEAPON_ORDER,
+  SPECIAL_WEAPONS,
+  computeSpecialWeaponStats,
+} from '../data/specialWeapons';
+import {
+  COMBAT_SHRINES,
+  LOOP_CHARACTER_ASCENSIONS,
+  formatKeyCodeLabel,
+  getLoopBossTitle,
+  getLoopUniverse,
+  type CombatShrineDef,
+} from '../data/loopProgression';
 import { InputManager } from '../controls/InputManager';
 import { getVariantSheetKey } from '../rendering/CharacterSprites';
 import {
   computeWeaponTransform,
+  SPECIAL_WEAPON_ATTACH_SPECS,
   WEAPON_ATTACH_SPECS,
   type WeaponAnimState,
 } from '../rendering/WeaponAttachment';
+import {
+  ensureCustomWeaponTexture,
+  getCustomWeaponGripOrigin,
+} from '../rendering/WeaponSprites';
 import { AudioManager } from '../systems/AudioManager';
 import {
   applyWallSlideAndSeparation,
@@ -65,14 +84,17 @@ import type {
   CharacterId,
   EnemyId,
   GameMode,
+  HUDNearbyPrompt,
   HUDStateSnapshot,
   MutationDef,
   MutationId,
   RegionDef,
   RunSummary,
   SecretArenaId,
+  SpecialWeaponId,
   WeaponId,
   WeaponInstance,
+  WeaponMaterials,
   WeaponRarity,
 } from '../types';
 
@@ -102,6 +124,7 @@ interface DestructibleProp {
   shadow: Phaser.GameObjects.Image;
   alive: boolean;
   isPassageWall?: boolean;
+  canisterType?: 'fire' | 'toxic' | 'cryo' | 'emp';
 }
 
 interface HazardZone {
@@ -134,9 +157,44 @@ interface ProjectileObj {
   isFlame: boolean;
   isCryo: boolean;
   chainCount: number;
+  armorPenetration: number;
+  leaveFireZone: boolean;
   trailAccum: number;
   textureKey: string;
   hitIds: Set<number>;
+  sprite: Phaser.GameObjects.Image;
+}
+
+interface SpecialFireZone {
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  tickTimer: number;
+  damage: number;
+  gfx: Phaser.GameObjects.Arc;
+}
+
+interface VoidVortexObj {
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  tickTimer: number;
+  damage: number;
+  absorbedKills: number;
+  gfx: Phaser.GameObjects.Graphics;
+}
+
+interface ApocalypseMissileObj {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  damage: number;
+  targetEnemyUid: number | null;
+  targetBoss: boolean;
   sprite: Phaser.GameObjects.Image;
 }
 
@@ -221,6 +279,7 @@ interface PickupObj {
   y: number;
   value: number;
   weaponId?: WeaponId;
+  specialWeaponId?: SpecialWeaponId;
   rarity?: WeaponRarity;
   ttl: number;
   bobPhase: number;
@@ -368,9 +427,46 @@ export class GameScene extends Phaser.Scene {
   private kills = 0;
   private bossesDefeated = 0;
   private scrapEarned = 0;
+  private runMaterialsEarned: WeaponMaterials = {
+    weaponParts: 0,
+    advancedComponents: 0,
+    energyCores: 0,
+  };
+  private newlyDiscoveredSpecials: SpecialWeaponId[] = [];
+  private newlyUnlockedHiddenWeapons: WeaponId[] = [];
+  private newlyUnlockedLoopAbilities: CharacterId[] = [];
+  private achievementsEarned: string[] = [];
   private elapsedSeconds = 0;
   private bannerText: string | null = null;
   private bannerTimer = 0;
+
+  // Campaign Loop, Combo & Combat Enhancement state
+  private loopCount = 0;
+  private comboCount = 0;
+  private comboTimer = 0;
+  private phaseCounterCooldown = 0;
+  private shrineDamageMult = 1.0;
+  private shrineFireRateMult = 1.0;
+  private shrineCritBonus = 0;
+  private shrineCooldownMult = 1.0;
+  private shrineBonusPiercing = 0;
+  private shrineLifestealChance = 0;
+  private nearbyPrompt: HUDNearbyPrompt | null = null;
+  private nearbyInteractTarget:
+    | { kind: 'weapon'; pickup: PickupObj }
+    | { kind: 'shrine' }
+    | { kind: 'extract' }
+    | { kind: 'rift' }
+    | null = null;
+
+  // Special weapon combat effects state (activated when firing found temporary Special Weapons)
+  private specialWeaponHeat = 0;
+  private specialWeaponOverheated = false;
+  private specialFireZones: SpecialFireZone[] = [];
+  private voidVortices: VoidVortexObj[] = [];
+  private apocalypseMissiles: ApocalypseMissileObj[] = [];
+  private shotNoiseScale = 1.0;
+  private shotNoiseTimer = 0;
 
   // Player state
   private playerX = 720;
@@ -420,7 +516,7 @@ export class GameScene extends Phaser.Scene {
 
   // Arena & Wave state
   private layout!: ArenaLayout;
-  private arenaGroup!: Phaser.GameObjects.Group;
+  private arenaGroup: Phaser.GameObjects.Group | null = null;
   private wallBoxes: WallBox[] = [];
   private props: DestructibleProp[] = [];
   private hazards: HazardZone[] = [];
@@ -505,6 +601,22 @@ export class GameScene extends Phaser.Scene {
     sprite: Phaser.GameObjects.Image;
     light: Phaser.GameObjects.Image;
   } | null = null;
+  private combatShrineObj: {
+    x: number;
+    y: number;
+    def: CombatShrineDef;
+    used: boolean;
+    sprite: Phaser.GameObjects.Image;
+    light: Phaser.GameObjects.Image;
+    label: Phaser.GameObjects.Text;
+  } | null = null;
+  private campaignPortalChoice: {
+    active: boolean;
+    extractX: number;
+    extractY: number;
+    riftX: number;
+    riftY: number;
+  } | null = null;
 
   // Visuals & Pools
   private playerSprite!: Phaser.GameObjects.Sprite;
@@ -558,9 +670,28 @@ export class GameScene extends Phaser.Scene {
 
   create(): void {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      this.scale.off('resize', this.onScaleResize);
+      this.cleanupPointerListeners();
       this.unbindMultiplayerClient();
       this.clearRemotePlayers();
+      this.arenaGroup = null;
+      this.projectiles = [];
+      this.enemies = [];
+      this.pickups = [];
+      this.particles = [];
+      this.casings = [];
+      this.explosions = [];
+      this.decals = [];
+      this.ambientMotes = [];
+      this.floatingTexts = [];
+      this.turrets = [];
+      this.clueBeaconObj = null;
+      this.hiddenSwitchObj = null;
+      this.secretTeleporterObj = null;
+      this.secretNpcObj = null;
+      this.fragmentPickupObj = null;
+      this.keycardDropObj = null;
+      this.bossAltarObj = null;
+      this.clearSpecialWeaponEffects();
     });
     this.resetRunState();
     this.initPools();
@@ -591,7 +722,28 @@ export class GameScene extends Phaser.Scene {
     this.kills = 0;
     this.bossesDefeated = 0;
     this.scrapEarned = 0;
+    this.runMaterialsEarned = { weaponParts: 0, advancedComponents: 0, energyCores: 0 };
+    this.newlyDiscoveredSpecials = [];
+    this.newlyUnlockedHiddenWeapons = [];
+    this.newlyUnlockedLoopAbilities = [];
+    this.achievementsEarned = [];
     this.elapsedSeconds = 0;
+    this.loopCount = 0;
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.phaseCounterCooldown = 0;
+    this.shrineDamageMult = 1.0;
+    this.shrineFireRateMult = 1.0;
+    this.shrineCritBonus = 0;
+    this.shrineCooldownMult = 1.0;
+    this.shrineBonusPiercing = 0;
+    this.shrineLifestealChance = 0;
+    this.nearbyPrompt = null;
+    this.nearbyInteractTarget = null;
+    this.campaignPortalChoice = null;
+    this.combatShrineObj = null;
+    this.shotNoiseScale = 1.0;
+    this.shotNoiseTimer = 0;
     this.waveTookDamage = false;
     this.waveElapsedSeconds = 0;
     this.waveChallengeType = 'no_damage';
@@ -600,6 +752,9 @@ export class GameScene extends Phaser.Scene {
     this.secretRoomDiscovered = false;
     this.secretChestPoint = null;
     this.miniBossSpawnedInWave = false;
+
+    this.specialWeaponHeat = 0;
+    this.specialWeaponOverheated = false;
 
     this.activeSecretArena = null;
     this.returnWaveAfterSecret = null;
@@ -651,23 +806,25 @@ export class GameScene extends Phaser.Scene {
     this.regenAccum = 0;
 
     const primaryDef = WEAPONS[char.startingWeapon];
+    const primaryMod = this.getWeaponStats(primaryDef.id);
     const sidearmId: WeaponId = char.startingWeapon === 'revolver' ? 'shotgun' : 'revolver';
     const sidearmDef = WEAPONS[sidearmId];
+    const sidearmMod = this.getWeaponStats(sidearmDef.id);
 
     this.weaponSlots = [
       {
         defId: primaryDef.id,
         rarity: 'common',
-        magAmmo: primaryDef.magSize,
-        reserveAmmo: Math.round(primaryDef.reserveMax * 0.65 * stats.reserveBonusRatio),
+        magAmmo: primaryMod.magSize,
+        reserveAmmo: Math.round(primaryMod.reserveMax * 0.65 * stats.reserveBonusRatio),
         reloading: false,
         reloadProgress: 0,
       },
       {
         defId: sidearmDef.id,
         rarity: 'common',
-        magAmmo: sidearmDef.magSize,
-        reserveAmmo: Math.round(sidearmDef.reserveMax * 0.55 * stats.reserveBonusRatio),
+        magAmmo: sidearmMod.magSize,
+        reserveAmmo: Math.round(sidearmMod.reserveMax * 0.55 * stats.reserveBonusRatio),
         reloading: false,
         reloadProgress: 0,
       },
@@ -705,6 +862,8 @@ export class GameScene extends Phaser.Scene {
         isFlame: false,
         isCryo: false,
         chainCount: 0,
+        armorPenetration: 0,
+        leaveFireZone: false,
         trailAccum: 0,
         textureKey: 'proj_bullet',
         hitIds: new Set<number>(),
@@ -983,6 +1142,7 @@ export class GameScene extends Phaser.Scene {
       t.baseSprite.setVisible(false);
       t.headSprite.setVisible(false);
     }
+    this.clearSpecialWeaponEffects();
   }
 
   private getSecretAccessContext(): SecretAccessContext {
@@ -1000,7 +1160,7 @@ export class GameScene extends Phaser.Scene {
 
   private buildArena(regionId: ArenaThemeId, seed: number): void {
     this.regionId = regionId;
-    if (this.arenaGroup) {
+    if (this.arenaGroup && (this.arenaGroup as unknown as { children?: unknown }).children) {
       this.arenaGroup.clear(true, true);
     }
     this.arenaGroup = this.add.group();
@@ -1014,6 +1174,8 @@ export class GameScene extends Phaser.Scene {
     this.fragmentPickupObj = null;
     this.keycardDropObj = null;
     this.bossAltarObj = null;
+    this.combatShrineObj = null;
+    this.campaignPortalChoice = null;
     this.switchActivated = false;
     this.secretTeleporterUnlocked = false;
     this.keycardDoorUnlocked = false;
@@ -1022,7 +1184,8 @@ export class GameScene extends Phaser.Scene {
     this.layout = generateArenaLayout(regionId, seed);
     const region = ARENA_THEMES[regionId];
     const ts = this.layout.tileSize;
-    this.cameras.main.setBackgroundColor(region.ambientTint);
+    const loopUniv = getLoopUniverse(this.loopCount);
+    this.cameras.main.setBackgroundColor(loopUniv && !this.activeSecretArena ? loopUniv.ambientHex : region.ambientTint);
 
     if (!this.activeSecretArena) {
       this.targetSecretArena = pickSecretArenaForWave(
@@ -1155,13 +1318,27 @@ export class GameScene extends Phaser.Scene {
           });
         } else if (tile === 'barrel') {
           const shadow = this.add.image(px, py + 12, 'fx_shadow').setDepth(1).setAlpha(0.65);
+          const canisterRoll = (x * 7 + y * 13 + seed) % 5;
+          const canisterType: DestructibleProp['canisterType'] =
+            regionId === 'toxic_marsh' || regionId === 'toxic_nest'
+              ? 'toxic'
+              : canisterRoll === 0
+                ? 'cryo'
+                : canisterRoll === 1
+                  ? 'emp'
+                  : 'fire';
           const barrel = this.add
             .image(
               px,
               py,
-              regionId === 'toxic_marsh' || regionId === 'toxic_nest' ? 'prop_barrel_1' : 'prop_barrel',
+              canisterType === 'toxic' ? 'prop_barrel_1' : 'prop_barrel',
             )
             .setDepth(2);
+          if (canisterType === 'cryo') {
+            barrel.setTint(0x67e8f9);
+          } else if (canisterType === 'emp') {
+            barrel.setTint(0x93c5fd);
+          }
           this.arenaGroup.add(shadow);
           this.arenaGroup.add(barrel);
           this.props.push({
@@ -1174,6 +1351,7 @@ export class GameScene extends Phaser.Scene {
             sprite: barrel,
             shadow,
             alive: true,
+            canisterType,
           });
         }
       }
@@ -1362,6 +1540,48 @@ export class GameScene extends Phaser.Scene {
       this.bossAltarObj = { x: ba.x, y: ba.y, activated: false, sprite, light };
     }
 
+    // Combat Shrine / Black-Market Altar (spawns in Loop universes and every 2nd normal arena)
+    if (!this.activeSecretArena && (this.loopCount > 0 || this.wave === 1 || seed % 2 === 1)) {
+      const spCandidate =
+        this.layout.lootPoints[2] ??
+        this.layout.lootPoints[0] ?? {
+          x: this.layout.playerSpawn.x + 150,
+          y: this.layout.playerSpawn.y - 90,
+        };
+      const pos = this.resolveCircleObstacles(spCandidate.x, spCandidate.y, 16);
+      const shrineDef = COMBAT_SHRINES[Math.abs(seed + this.wave + this.loopCount) % COMBAT_SHRINES.length]!;
+      const light = this.add
+        .image(pos.x, pos.y, shrineDef.id === 'blood_forge' ? 'fx_light_red' : 'fx_light_cyan')
+        .setDepth(1)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setAlpha(0.38)
+        .setScale(0.95);
+      const sprite = this.add.image(pos.x, pos.y, 'prop_boss_altar').setDepth(2).setTint(Number(shrineDef.accentColor.replace('#', '0x')));
+      const label = this.add
+        .text(pos.x, pos.y - 24, shrineDef.name, {
+          fontFamily: 'IBM Plex Mono, monospace',
+          fontSize: '9px',
+          fontStyle: 'bold',
+          color: shrineDef.accentColor,
+          stroke: '#090b0c',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5)
+        .setDepth(11);
+      this.arenaGroup.add(light);
+      this.arenaGroup.add(sprite);
+      this.arenaGroup.add(label);
+      this.combatShrineObj = {
+        x: pos.x,
+        y: pos.y,
+        def: shrineDef,
+        used: false,
+        sprite,
+        light,
+        label,
+      };
+    }
+
     // Non-blocking regional decorative props
     for (const dp of this.layout.decorProps) {
       const decor = this.add
@@ -1479,11 +1699,16 @@ export class GameScene extends Phaser.Scene {
     this.playerSprite.play(`anim_${this.variantId}_idle`);
 
     const activeWeapon = this.weaponSlots[this.activeSlot]!;
-    const spec = WEAPON_ATTACH_SPECS[activeWeapon.defId];
     this.playerWeaponSprite = this.add
-      .image(this.playerX, this.playerY, `weapon_${activeWeapon.defId}`)
-      .setOrigin(spec.gripOriginX, spec.gripOriginY)
+      .image(
+        this.playerX,
+        this.playerY,
+        activeWeapon.isTemporarySpecial && activeWeapon.specialWeaponId
+          ? `special_${activeWeapon.specialWeaponId}`
+          : `weapon_${activeWeapon.defId}`,
+      )
       .setDepth(7);
+    this.applyWeaponSpriteVisual(activeWeapon);
 
     this.muzzleLight = this.add
       .image(this.playerX, this.playerY, 'fx_light_white')
@@ -1595,8 +1820,12 @@ export class GameScene extends Phaser.Scene {
       this.spawnFloatingText(this.playerX, this.playerY - 26, 'SQUAD REVIVED!', '#76ff3a');
     }
 
+    const loopUniv = getLoopUniverse(this.loopCount);
+    const loopCountMult = loopUniv ? loopUniv.enemyCountMult : 1;
     const coopCountMult = coopPlayers > 1 ? 1 + (coopPlayers - 1) * 0.45 : 1;
-    this.waveEnemiesToSpawn = this.isCoopGuest() ? 0 : Math.round(cfg.enemyCount * coopCountMult);
+    this.waveEnemiesToSpawn = this.isCoopGuest()
+      ? 0
+      : Math.round(cfg.enemyCount * coopCountMult * loopCountMult);
     this.waveSpawnTimer = waveNum === 1 ? 0.9 : 0.4; // Approachable opening moment
     this.waveRewardGranted = false;
     this.endOfWaveMutationResolved = false;
@@ -1624,8 +1853,9 @@ export class GameScene extends Phaser.Scene {
     this.portalLight.setVisible(false);
 
     const regName = ARENA_THEMES[this.regionId].name;
+    const loopTag = this.loopCount > 0 ? `L${this.loopCount} · ` : '';
     this.showBanner(
-      cfg.isBossWave ? `${regName} — BOSS INCOMING` : `${regName} — WAVE ${waveNum}`,
+      cfg.isBossWave ? `${loopTag}${regName} — BOSS INCOMING` : `${loopTag}${regName} — WAVE ${waveNum}`,
       2.3,
     );
 
@@ -1716,7 +1946,8 @@ export class GameScene extends Phaser.Scene {
     this.playerLight.setPosition(this.playerX, this.playerY).setVisible(true);
     this.playerSprite.play(`anim_${this.variantId}_idle`);
     this.lastPlayerAnim = `anim_${this.variantId}_idle`;
-    this.playerWeaponSprite.setTexture(`weapon_${this.weaponSlots[0]!.defId}`).setVisible(true);
+    this.applyWeaponSpriteVisual(this.weaponSlots[0]!);
+    this.playerWeaponSprite.setVisible(true);
     this.syncRemotePlayersFromRoom();
     this.cameras.main.centerOn(this.playerX, this.playerY);
     this.startWave(1);
@@ -1727,7 +1958,7 @@ export class GameScene extends Phaser.Scene {
   private getCurrentPlayerStats() {
     const save = this.saveSys.getData();
     const hpRatio = this.playerHp / Math.max(1, CHARACTERS[this.characterId].maxHp);
-    return computePlayerStats(
+    const base = computePlayerStats(
       this.characterId,
       this.mutations,
       save.permanentUpgrades,
@@ -1735,6 +1966,37 @@ export class GameScene extends Phaser.Scene {
       this.variantId,
       this.saveSys.getSurvivorRank(this.characterId),
     );
+    const overdriveBonus = this.comboCount >= 8;
+    const loopAscended = this.loopCount > 0;
+    return {
+      ...base,
+      damageMultiplier:
+        base.damageMultiplier *
+        this.shrineDamageMult *
+        (loopAscended && this.characterId === 'nyx' && this.stealthTimer > 0 ? 1.3 : 1),
+      fireRateMultiplier:
+        base.fireRateMultiplier *
+        this.shrineFireRateMult *
+        (overdriveBonus ? 1.2 : 1) *
+        (loopAscended && this.characterId === 'patch' ? 1.15 : 1),
+      moveSpeed: base.moveSpeed * (overdriveBonus ? 1.12 : 1),
+      critChance: Math.min(
+        0.95,
+        base.critChance +
+          this.shrineCritBonus +
+          (loopAscended && this.characterId === 'zero' ? 0.25 : 0),
+      ),
+      critMultiplier:
+        base.critMultiplier + (loopAscended && this.characterId === 'raven' ? 0.25 : 0),
+      cooldownMultiplier:
+        base.cooldownMultiplier *
+        this.shrineCooldownMult *
+        (loopAscended && this.characterId === 'vex' ? 0.78 : 1),
+      maxShield:
+        base.maxShield + (loopAscended && this.characterId === 'unit09' ? 35 : 0),
+      scrapMultiplier:
+        base.scrapMultiplier * (loopAscended && this.characterId === 'patch' ? 1.2 : 1),
+    };
   }
 
   update(_time: number, delta: number): void {
@@ -1743,8 +2005,7 @@ export class GameScene extends Phaser.Scene {
     // Pause shortcut check even when not ending
     if (!this.isEnding) {
       if (
-        this.inputMgr.consumeJustPressed('Escape') ||
-        this.inputMgr.consumeJustPressed('KeyP') ||
+        this.inputMgr.consumeActionPressed('pause') ||
         this.inputMgr.consumeTouchAction('pause')
       ) {
         if (!this.isPaused) {
@@ -1822,6 +2083,7 @@ export class GameScene extends Phaser.Scene {
     this.updateRemotePlayers(dt);
     this.updateTurrets(dt);
     this.updateProjectiles(dt);
+    this.updateSpecialWeaponEffects(dt);
     if (this.isCoopGuest()) {
       this.interpolateGuestEntities(dt);
     } else {
@@ -1915,51 +2177,75 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // Weapon switching (1/2 direct select, mouse scroll cycle, Q/touch swap)
+    if (this.comboTimer > 0) {
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) {
+        this.comboCount = 0;
+      }
+    }
+    if (this.phaseCounterCooldown > 0) {
+      this.phaseCounterCooldown -= dt;
+    }
+
+    if (this.shotNoiseTimer > 0) {
+      this.shotNoiseTimer -= dt;
+      if (this.shotNoiseTimer <= 0) this.shotNoiseScale = 1.0;
+    }
+
+    if (this.specialWeaponHeat > 0) {
+      this.specialWeaponHeat = Math.max(0, this.specialWeaponHeat - 20 * dt);
+      if (this.specialWeaponOverheated && this.specialWeaponHeat <= 35) {
+        this.specialWeaponOverheated = false;
+        this.spawnFloatingText(this.playerX, this.playerY - 26, 'OMEGA COOLED', '#38bdf8');
+      }
+    }
+
+    // Weapon switching (1/2 direct select, mouse scroll cycle, custom switch key / touch swap)
     const wheelCycle = this.inputMgr.consumeWeaponCycle();
     const switchTriggered =
       wheelCycle !== 0 ||
-      this.inputMgr.consumeJustPressed('KeyQ') ||
+      this.inputMgr.consumeActionPressed('switchWeapon') ||
       this.inputMgr.consumeTouchAction('switch');
     if (this.inputMgr.consumeJustPressed('Digit1')) {
       if (this.activeSlot !== 0) {
         this.activeSlot = 0;
-        this.playerWeaponSprite.setTexture(`weapon_${this.weaponSlots[0]!.defId}`);
+        this.applyWeaponSpriteVisual(this.weaponSlots[0]!);
         this.audio.playUiClick();
         this.pushHudSnapshot();
       }
     } else if (this.inputMgr.consumeJustPressed('Digit2') && this.weaponSlots[1]) {
       if (this.activeSlot !== 1) {
         this.activeSlot = 1;
-        this.playerWeaponSprite.setTexture(`weapon_${this.weaponSlots[1].defId}`);
+        this.applyWeaponSpriteVisual(this.weaponSlots[1]);
         this.audio.playUiClick();
         this.pushHudSnapshot();
       }
     } else if (switchTriggered && this.weaponSlots[1] !== null) {
       this.activeSlot = this.activeSlot === 0 ? 1 : 0;
-      this.playerWeaponSprite.setTexture(`weapon_${this.weaponSlots[this.activeSlot]!.defId}`);
+      this.applyWeaponSpriteVisual(this.weaponSlots[this.activeSlot]!);
       this.audio.playUiClick();
       this.pushHudSnapshot();
     }
 
     const weapon = this.weaponSlots[this.activeSlot]!;
-    const weaponDef = WEAPONS[weapon.defId];
+    const modStats = this.getWeaponStats(weapon.defId);
 
-    // Reloading
+    // Reloading (temporary Special Weapons have finite charges and do not reload)
     if (
-      (this.inputMgr.consumeJustPressed('KeyR') || this.inputMgr.consumeTouchAction('reload')) &&
+      (this.inputMgr.consumeActionPressed('reload') || this.inputMgr.consumeTouchAction('reload')) &&
+      !weapon.isTemporarySpecial &&
       !weapon.reloading &&
-      weapon.magAmmo < weaponDef.magSize &&
+      weapon.magAmmo < modStats.magSize &&
       weapon.reserveAmmo > 0
     ) {
       this.startReload(weapon);
     }
 
     if (weapon.reloading) {
-      const reloadDuration = weaponDef.reloadTime * stats.reloadMultiplier;
+      const reloadDuration = modStats.reloadTime * stats.reloadMultiplier;
       weapon.reloadProgress += dt / Math.max(0.25, reloadDuration);
       if (weapon.reloadProgress >= 1) {
-        const needed = weaponDef.magSize - weapon.magAmmo;
+        const needed = modStats.magSize - weapon.magAmmo;
         const load = Math.min(needed, weapon.reserveAmmo);
         weapon.magAmmo += load;
         weapon.reserveAmmo -= load;
@@ -1999,14 +2285,13 @@ export class GameScene extends Phaser.Scene {
 
     // Dash input
     const dashRequested =
-      this.inputMgr.consumeJustPressed('Space') ||
-      this.inputMgr.consumeJustPressed('ShiftLeft') ||
+      this.inputMgr.consumeActionPressed('dash') ||
       this.inputMgr.consumeTouchAction('dash');
     if (dashRequested && this.dashCooldown <= 0 && this.dashTimer <= 0) {
       this.dashTimer = 0.16;
       const baseDashCd = this.characterId === 'vex' ? 1.15 : 1.7;
       this.dashCooldown = baseDashCd * stats.cooldownMultiplier;
-      this.invulnTimer = Math.max(this.invulnTimer, 0.22);
+      this.invulnTimer = Math.max(this.invulnTimer, 0.24);
       if (Math.hypot(move.x, move.y) > 0.1) {
         this.dashDirX = move.x;
         this.dashDirY = move.y;
@@ -2018,13 +2303,22 @@ export class GameScene extends Phaser.Scene {
       this.spawnParticleBurst(this.playerX, this.playerY, 8, 0x7dd3fc, 130);
     }
 
-    // Special Ability input (Right Click primary, E alias, or touch action)
+    // Special Ability input (Right Click primary, custom Special key, or touch action)
     const specialRequested =
       this.inputMgr.consumeRightClick() ||
-      this.inputMgr.consumeJustPressed('KeyE') ||
+      this.inputMgr.consumeActionPressed('special') ||
       this.inputMgr.consumeTouchAction('special');
     if (specialRequested && this.specialCooldown <= 0) {
       this.activateCharacterSpecial();
+    }
+
+    // Proximity Interact / Manual Weapon Pickup / Shrine / Loop Choice
+    this.updateNearbyInteractable();
+    if (
+      this.inputMgr.consumeActionPressed('interact') ||
+      this.inputMgr.consumeTouchAction('interact')
+    ) {
+      this.handleInteractPressed();
     }
 
     const activeSpeedMult =
@@ -2035,6 +2329,7 @@ export class GameScene extends Phaser.Scene {
       const dashSpeed = stats.moveSpeed * 3.1 * activeSpeedMult;
       this.playerVx = this.dashDirX * dashSpeed;
       this.playerVy = this.dashDirY * dashSpeed;
+      this.checkDashPhaseCounter();
       if (Math.random() < 0.7) {
         this.spawnParticleBurst(this.playerX, this.playerY, 1, 0x38bdf8, 40);
       }
@@ -2169,6 +2464,17 @@ export class GameScene extends Phaser.Scene {
     }
 
     const animFrameOffset = this.playerSprite.anims.currentFrame?.index ?? 0;
+    const prog = this.saveSys.getWeaponProgress(weapon.defId);
+    const barrelExt =
+      prog.attachments.barrel === 'suppressor' ||
+      prog.attachments.barrel === 'extended_barrel' ||
+      prog.attachments.barrel === 'precision_barrel'
+        ? 4
+        : 0;
+    const tempSpec =
+      weapon.isTemporarySpecial && weapon.specialWeaponId
+        ? SPECIAL_WEAPON_ATTACH_SPECS[weapon.specialWeaponId]
+        : undefined;
     const weaponXform = computeWeaponTransform({
       playerX: this.playerX,
       playerY: this.playerY,
@@ -2181,6 +2487,12 @@ export class GameScene extends Phaser.Scene {
       shootProgress: Math.max(0, this.shootAnimTimer / 0.11),
       reloadProgress: weapon.reloadProgress,
       scaleMult: charScale,
+      recoilScale: modStats.recoilMult,
+      barrelExtendPx: tempSpec ? 0 : barrelExt,
+      customOrigin: tempSpec
+        ? { x: tempSpec.gripOriginX, y: tempSpec.gripOriginY }
+        : getCustomWeaponGripOrigin(weapon.defId),
+      customSpec: tempSpec,
     });
 
     this.playerWeaponSprite
@@ -2232,7 +2544,14 @@ export class GameScene extends Phaser.Scene {
     weapon: WeaponInstance,
     stats: ReturnType<typeof computePlayerStats>,
   ): void {
+    if (weapon.isTemporarySpecial && weapon.specialWeaponId) {
+      this.fireTemporarySpecialWeapon(weapon, stats);
+      return;
+    }
+
     const def = WEAPONS[weapon.defId];
+    const modStats = this.getWeaponStats(weapon.defId);
+    const prog = this.saveSys.getWeaponProgress(weapon.defId);
     if (weapon.magAmmo <= 0) {
       if (weapon.reserveAmmo > 0) {
         this.startReload(weapon);
@@ -2244,11 +2563,20 @@ export class GameScene extends Phaser.Scene {
     const rarityMult = RARITY_MULTIPLIERS[weapon.rarity];
     const mutantRateBoost = this.mutantFormTimer > 0 ? 1.35 : 1;
     const effectiveRate =
-      def.fireRate * rarityMult.fireRate * stats.fireRateMultiplier * mutantRateBoost;
+      modStats.fireRate * rarityMult.fireRate * stats.fireRateMultiplier * mutantRateBoost;
     this.fireCooldown = 1 / effectiveRate;
+
+    this.shotNoiseScale = modStats.noiseScale;
+    this.shotNoiseTimer = 1.25;
 
     const charScale = this.mutantFormTimer > 0 ? 1.24 : 1;
     const animFrameOffset = this.playerSprite.anims.currentFrame?.index ?? 0;
+    const barrelExt =
+      prog.attachments.barrel === 'suppressor' ||
+      prog.attachments.barrel === 'extended_barrel' ||
+      prog.attachments.barrel === 'precision_barrel'
+        ? 4
+        : 0;
     const weaponXform = computeWeaponTransform({
       playerX: this.playerX,
       playerY: this.playerY,
@@ -2261,6 +2589,8 @@ export class GameScene extends Phaser.Scene {
       shootProgress: 0, // Muzzle position before recoil
       reloadProgress: 0,
       scaleMult: charScale,
+      barrelExtendPx: barrelExt,
+      customOrigin: getCustomWeaponGripOrigin(weapon.defId),
     });
 
     // Safe muzzle origin: pull back slightly if barrel tip is inside an adjacent wall
@@ -2279,14 +2609,15 @@ export class GameScene extends Phaser.Scene {
       stats.damageMultiplier * (this.mutantFormTimer > 0 ? 1.35 : 1);
     const effectiveCritChance = Math.min(
       0.95,
-      stats.critChance + (this.stealthTimer > 0 ? 0.45 : 0),
+      stats.critChance + modStats.critChanceBonus + (this.stealthTimer > 0 ? 0.45 : 0),
     );
+    const effectiveCritMult = stats.critMultiplier + modStats.critDamageBonus;
 
     const texKey = def.isFlame
       ? 'proj_flame'
-      : def.isCryo
+      : def.isCryo || modStats.damageType === 'cryogenic'
         ? 'proj_cryo'
-        : def.isTesla
+        : def.isTesla || modStats.damageType === 'electric'
           ? 'proj_tesla'
           : def.isLaser
             ? 'proj_laser'
@@ -2306,7 +2637,7 @@ export class GameScene extends Phaser.Scene {
 
     for (let i = 0; i < def.pellets; i++) {
       const spreadRad = Phaser.Math.DegToRad(
-        (Math.random() - 0.5) * 2 * def.spreadDeg,
+        (Math.random() - 0.5) * 2 * modStats.spreadDeg,
       );
       const angle = this.playerAimAngle + spreadRad;
       const dmgRoll = calculateProjectileDamage(
@@ -2314,10 +2645,15 @@ export class GameScene extends Phaser.Scene {
         weapon.rarity,
         effectiveDmgMult,
         effectiveCritChance,
-        stats.critMultiplier,
+        effectiveCritMult,
+        Math.random(),
+        modStats.damage,
       );
 
-      const procs: StatusApplicationInput[] = def.statusProcs ? [...def.statusProcs] : [];
+      const procs: StatusApplicationInput[] = [
+        ...(def.statusProcs ?? []),
+        ...modStats.bonusStatusProcs,
+      ];
       if (this.characterId === 'toxin') {
         procs.push({ statusId: 'toxicity', chance: 0.48, duration: 4.5, tickDamage: 5 });
       }
@@ -2332,12 +2668,12 @@ export class GameScene extends Phaser.Scene {
           stacks: 1,
         });
       }
-      if (dmgRoll.isCrit && (def.damageType ?? 'physical') === 'physical') {
+      if (dmgRoll.isCrit && modStats.damageType === 'physical') {
         procs.push({ statusId: 'bleeding', chance: 0.6, duration: 4.0, tickDamage: 6 });
         procs.push({ statusId: 'fractured', chance: 0.3, duration: 3.5 });
       }
 
-      const spd = def.projectileSpeed * stats.projectileSpeedMultiplier;
+      const spd = modStats.projectileSpeed * stats.projectileSpeedMultiplier;
       this.spawnProjectile({
         fromPlayer: true,
         x: muzzleX,
@@ -2345,18 +2681,19 @@ export class GameScene extends Phaser.Scene {
         vx: Math.cos(angle) * spd,
         vy: Math.sin(angle) * spd,
         damage: dmgRoll.damage,
-        damageType: def.damageType ?? 'physical',
+        damageType: modStats.damageType,
         statusProcs: procs,
         isCrit: dmgRoll.isCrit,
-        knockback: def.knockback * stats.knockbackMultiplier,
-        rangeLeft: def.range * stats.projectileRangeMultiplier,
-        piercingLeft: def.piercing ?? 0,
+        knockback: modStats.knockback * stats.knockbackMultiplier,
+        rangeLeft: modStats.range * stats.projectileRangeMultiplier,
+        piercingLeft: modStats.piercing + this.shrineBonusPiercing + (this.loopCount > 0 && this.characterId === 'zero' ? 3 : 0),
         explosiveRadius: def.explosiveRadius ?? 0,
         blastRatio: stats.explosiveBlastRatio,
         isToxic: this.characterId === 'toxin',
         isFlame: Boolean(def.isFlame),
-        isCryo: Boolean(def.isCryo),
-        chainCount: (def.chainCount ?? 0) + (def.isTesla ? stats.conductiveSkinStacks : 0),
+        isCryo: Boolean(def.isCryo || modStats.damageType === 'cryogenic'),
+        chainCount: modStats.chainCount + (def.isTesla ? stats.conductiveSkinStacks : 0),
+        armorPenetration: modStats.armorPenetration,
         texture: texKey,
         angle,
       });
@@ -2377,26 +2714,27 @@ export class GameScene extends Phaser.Scene {
     }
 
     const spec = WEAPON_ATTACH_SPECS[weapon.defId];
+    const suppressed = prog.attachments.barrel === 'suppressor';
     this.shootAnimTimer = 0.11;
     this.muzzleFlashSprite
       .setPosition(weaponXform.muzzleX, weaponXform.muzzleY)
       .setRotation(this.playerAimAngle)
       .setTint(spec.muzzleColor)
-      .setScale(spec.muzzleScale)
+      .setScale(spec.muzzleScale * (suppressed ? 0.45 : 1))
       .setDepth(weaponXform.depth + 1)
       .setVisible(true);
     this.muzzleFlashSprite.play('anim_muzzle_flash');
     this.muzzleLight
       .setPosition(weaponXform.muzzleX, weaponXform.muzzleY)
       .setTint(spec.muzzleColor)
-      .setAlpha(0.75)
+      .setAlpha(suppressed ? 0.3 : 0.75)
       .setVisible(true);
     this.muzzleFlashTimer = 0.065;
     if (!def.isFlame && !def.isEnergy) {
       this.spawnCasing(weaponXform.x, weaponXform.y, this.playerAimAngle);
     }
     this.audio.playShot(weapon.defId);
-    this.addTrauma(def.explosiveRadius ? 0.34 : def.pellets > 1 ? 0.2 : 0.09);
+    this.addTrauma((def.explosiveRadius ? 0.34 : def.pellets > 1 ? 0.2 : 0.09) * modStats.recoilMult);
 
     if (this.isCoop() && this.mpClient) {
       this.mpClient.send({
@@ -2412,8 +2750,9 @@ export class GameScene extends Phaser.Scene {
     }
 
     // Recoil kick
-    this.playerVx -= Math.cos(this.playerAimAngle) * Math.min(90, def.knockback * 0.25);
-    this.playerVy -= Math.sin(this.playerAimAngle) * Math.min(90, def.knockback * 0.25);
+    const kickScale = modStats.recoilMult;
+    this.playerVx -= Math.cos(this.playerAimAngle) * Math.min(90, modStats.knockback * 0.25) * kickScale;
+    this.playerVy -= Math.sin(this.playerAimAngle) * Math.min(90, modStats.knockback * 0.25) * kickScale;
 
     if (weapon.magAmmo === 0 && weapon.reserveAmmo > 0) {
       this.startReload(weapon);
@@ -2487,10 +2826,12 @@ export class GameScene extends Phaser.Scene {
     this.specialCooldown = char.specialCooldown * stats.cooldownMultiplier;
     this.specialAnimTimer = 0.32;
 
+    const loopAscended = this.loopCount > 0;
     if (this.characterId === 'raven') {
-      // 5-round high-velocity piercing fan
-      for (let i = -2; i <= 2; i++) {
-        const angle = this.playerAimAngle + i * 0.09;
+      // 5-round high-velocity piercing fan (+ twin echo bolts when Loop Ascended)
+      const fanCount = loopAscended ? 3 : 2;
+      for (let i = -fanCount; i <= fanCount; i++) {
+        const angle = this.playerAimAngle + i * (loopAscended ? 0.075 : 0.09);
         this.spawnProjectile({
           fromPlayer: true,
           x: this.playerX + Math.cos(angle) * 18,
@@ -2503,7 +2844,7 @@ export class GameScene extends Phaser.Scene {
           isCrit: true,
           knockback: 220,
           rangeLeft: 700,
-          piercingLeft: 2,
+          piercingLeft: loopAscended ? 3 : 2,
           explosiveRadius: 0,
           blastRatio: stats.explosiveBlastRatio,
           isToxic: false,
@@ -2514,17 +2855,18 @@ export class GameScene extends Phaser.Scene {
       }
       this.audio.playShot('sniper_rifle');
       this.addTrauma(0.28);
-      this.spawnFloatingText(this.playerX, this.playerY - 24, 'OVERCHARGE!', '#fef08a');
+      this.spawnFloatingText(this.playerX, this.playerY - 24, loopAscended ? 'DEADEYE ECHO!' : 'OVERCHARGE!', '#fef08a');
     } else if (this.characterId === 'vex') {
       this.dashTimer = 0.24;
       this.invulnTimer = Math.max(this.invulnTimer, 0.38);
       this.dashDirX = Math.cos(this.playerAimAngle);
       this.dashDirY = Math.sin(this.playerAimAngle);
+      const vDmg = Math.round(36 * stats.damageMultiplier * spMult);
       this.dealAreaDamage(
         this.playerX,
         this.playerY,
         92,
-        Math.round(36 * stats.damageMultiplier * spMult),
+        vDmg,
         0x38bdf8,
         true,
         'electric',
@@ -2533,8 +2875,14 @@ export class GameScene extends Phaser.Scene {
           { statusId: 'shock', duration: 2.2, intensity: 50 },
         ],
       );
+      if (loopAscended) {
+        const near = this.enemies.find((e) => e.active && e.koTimer <= 0 && Math.hypot(e.x - this.playerX, e.y - this.playerY) <= 185);
+        if (near) {
+          this.triggerChainLightning(near, Math.round(vDmg * 0.8), 4);
+        }
+      }
       this.audio.playDash();
-      this.spawnFloatingText(this.playerX, this.playerY - 24, 'PHASE SURGE!', '#7dd3fc');
+      this.spawnFloatingText(this.playerX, this.playerY - 24, loopAscended ? 'QUANTUM STEP!' : 'PHASE SURGE!', '#7dd3fc');
     } else if (this.characterId === 'toxin') {
       this.dealAreaDamage(
         this.playerX,
@@ -2560,9 +2908,12 @@ export class GameScene extends Phaser.Scene {
     } else if (this.characterId === 'unit09') {
       this.playerShield = Math.max(this.playerShield, stats.maxShield + Math.round(55 * spMult));
       this.unit09ShieldTimer = 6.0;
+      if (loopAscended) {
+        this.reflectEnemyProjectilesNear(this.playerX, this.playerY, 130, 0x38bdf8);
+      }
       this.audio.playLevelUp();
       this.spawnParticleBurst(this.playerX, this.playerY, 16, 0x38bdf8, 160);
-      this.spawnFloatingText(this.playerX, this.playerY - 24, 'AEGIS SHIELD!', '#38bdf8');
+      this.spawnFloatingText(this.playerX, this.playerY - 24, loopAscended ? 'BASTION MATRIX!' : 'AEGIS SHIELD!', '#38bdf8');
     } else if (this.characterId === 'nyx') {
       this.stealthTimer = 3.2;
       this.invulnTimer = Math.max(this.invulnTimer, 0.4);
@@ -2570,20 +2921,24 @@ export class GameScene extends Phaser.Scene {
       this.spawnParticleBurst(this.playerX, this.playerY, 16, 0xc084fc, 140);
       this.spawnFloatingText(this.playerX, this.playerY - 24, 'PHANTOM CLOAK!', '#c084fc');
     } else if (this.characterId === 'brute') {
+      const slamRadius = loopAscended ? 225 : 168;
       this.dealAreaDamage(
         this.playerX,
         this.playerY,
-        168,
+        slamRadius,
         Math.round(86 * stats.damageMultiplier * spMult),
         0xfb923c,
         true,
         'explosive',
         [{ statusId: 'fractured', duration: 4.5 }],
       );
+      if (loopAscended) {
+        this.reflectEnemyProjectilesNear(this.playerX, this.playerY, slamRadius, 0xfb923c);
+      }
       this.spawnDecal('decal_scorch', this.playerX, this.playerY, 0xffffff, 0.68);
       this.audio.playExplosion();
       this.addTrauma(0.48);
-      this.spawnFloatingText(this.playerX, this.playerY - 24, 'TECTONIC SLAM!', '#fb923c');
+      this.spawnFloatingText(this.playerX, this.playerY - 24, loopAscended ? 'SEISMIC TREMOR!' : 'TECTONIC SLAM!', '#fb923c');
     } else if (this.characterId === 'patch') {
       const tx = this.playerX + Math.cos(this.playerAimAngle) * 28;
       const ty = this.playerY + Math.sin(this.playerAimAngle) * 28;
@@ -2613,7 +2968,7 @@ export class GameScene extends Phaser.Scene {
         isCrit: true,
         knockback: 290,
         rangeLeft: 950,
-        piercingLeft: 6,
+        piercingLeft: loopAscended ? 9 : 6,
         explosiveRadius: 0,
         blastRatio: stats.explosiveBlastRatio,
         isToxic: false,
@@ -2636,16 +2991,20 @@ export class GameScene extends Phaser.Scene {
         'energy',
         [{ statusId: 'shock', duration: 2.5, intensity: 65 }],
       );
-      for (const p of this.projectiles) {
-        if (p.active && !p.fromPlayer && Math.hypot(p.x - this.playerX, p.y - this.playerY) <= 190) {
-          p.active = false;
-          p.sprite.setVisible(false);
-          this.spawnParticleBurst(p.x, p.y, 4, 0x5eead4, 80);
+      if (loopAscended) {
+        this.reflectEnemyProjectilesNear(this.playerX, this.playerY, 195, 0x5eead4);
+      } else {
+        for (const p of this.projectiles) {
+          if (p.active && !p.fromPlayer && Math.hypot(p.x - this.playerX, p.y - this.playerY) <= 190) {
+            p.active = false;
+            p.sprite.setVisible(false);
+            this.spawnParticleBurst(p.x, p.y, 4, 0x5eead4, 80);
+          }
         }
       }
       this.audio.playExplosion();
       this.addTrauma(0.28);
-      this.spawnFloatingText(this.playerX, this.playerY - 24, 'SONIC PULSE!', '#5eead4');
+      this.spawnFloatingText(this.playerX, this.playerY - 24, loopAscended ? 'RESONANCE NOVA!' : 'SONIC PULSE!', '#5eead4');
     }
 
     // Nuclear Ghost / Void Pulse variant perk: special attacks emit a radioactive blast!
@@ -2702,6 +3061,8 @@ export class GameScene extends Phaser.Scene {
     isFlame: boolean;
     isCryo?: boolean;
     chainCount?: number;
+    armorPenetration?: number;
+    leaveFireZone?: boolean;
     texture: string;
     angle: number;
   }): void {
@@ -2728,6 +3089,8 @@ export class GameScene extends Phaser.Scene {
     slot.isFlame = opts.isFlame;
     slot.isCryo = Boolean(opts.isCryo);
     slot.chainCount = opts.chainCount ?? 0;
+    slot.armorPenetration = opts.armorPenetration ?? 0;
+    slot.leaveFireZone = Boolean(opts.leaveFireZone);
     slot.trailAccum = 0;
     slot.textureKey = opts.texture;
     slot.hitIds.clear();
@@ -2765,27 +3128,29 @@ export class GameScene extends Phaser.Scene {
             p.textureKey === 'proj_rail' ||
             p.textureKey === 'proj_void';
           const trailTex =
-            p.textureKey === 'proj_rocket'
+            p.textureKey === 'proj_rocket' || p.textureKey === 'proj_fire_bolt'
               ? 'fx_trail_smoke'
               : isEnergyTex
                 ? 'fx_trail_plasma'
                 : 'fx_trail_bullet';
           const trailTint =
-            p.textureKey === 'proj_cryo'
-              ? 0x38bdf8
-              : p.textureKey === 'proj_laser'
-                ? 0xf43f5e
-                : p.textureKey === 'proj_tesla'
-                  ? 0x60a5fa
-                  : p.textureKey === 'proj_rail'
-                    ? 0x22d3ee
-                    : p.textureKey === 'proj_void'
-                      ? 0xc084fc
-                      : p.fromPlayer
-                        ? p.isToxic
-                          ? 0x76ff3a
-                          : 0xffffff
-                        : 0xef4444;
+            p.textureKey === 'proj_fire_bolt'
+              ? 0xf97316
+              : p.textureKey === 'proj_cryo'
+                ? 0x38bdf8
+                : p.textureKey === 'proj_laser'
+                  ? 0xf43f5e
+                  : p.textureKey === 'proj_tesla'
+                    ? 0x60a5fa
+                    : p.textureKey === 'proj_rail'
+                      ? 0x22d3ee
+                      : p.textureKey === 'proj_void'
+                        ? 0xc084fc
+                        : p.fromPlayer
+                          ? p.isToxic
+                            ? 0x76ff3a
+                            : 0xffffff
+                          : 0xef4444;
           this.spawnTrailParticle(
             p.x,
             p.y,
@@ -2799,6 +3164,9 @@ export class GameScene extends Phaser.Scene {
       if (p.rangeLeft <= 0) {
         if (p.explosiveRadius > 0) {
           this.detonateExplosion(p.x, p.y, p.explosiveRadius, p.damage, false, p.damageType, p.statusProcs);
+          if (p.leaveFireZone) {
+            this.spawnSpecialFireZone(p.x, p.y, 58, Math.round(p.damage * 0.24), 4.2);
+          }
         }
         p.active = false;
         p.sprite.setVisible(false);
@@ -2809,6 +3177,9 @@ export class GameScene extends Phaser.Scene {
       if (this.pointHitsWall(p.x, p.y)) {
         if (p.explosiveRadius > 0) {
           this.detonateExplosion(p.x, p.y, p.explosiveRadius, p.damage, false, p.damageType, p.statusProcs);
+          if (p.leaveFireZone) {
+            this.spawnSpecialFireZone(p.x, p.y, 58, Math.round(p.damage * 0.24), 4.2);
+          }
         } else {
           this.spawnParticleBurst(p.x, p.y, 4, 0xfbbf24, 90);
         }
@@ -2891,10 +3262,14 @@ export class GameScene extends Phaser.Scene {
                 damageType: p.damageType,
                 statusProcs: p.statusProcs,
                 sourceId: 'local_player',
+                armorPenetration: p.armorPenetration,
               });
             }
             if (p.explosiveRadius > 0) {
               this.detonateExplosion(p.x, p.y, p.explosiveRadius, p.damage, false, p.damageType, p.statusProcs);
+              if (p.leaveFireZone) {
+                this.spawnSpecialFireZone(p.x, p.y, 58, Math.round(p.damage * 0.24), 4.2);
+              }
               consumed = true;
             } else if (p.blastRatio > 0) {
               this.dealAreaDamage(
@@ -2954,6 +3329,7 @@ export class GameScene extends Phaser.Scene {
                     statusProcs: p.statusProcs,
                     sourceId: 'local_player',
                     isExecutionEligible: p.isCrit || p.damageType === 'physical' || p.damageType === 'bleeding',
+                    armorPenetration: p.armorPenetration,
                   },
                 );
               }
@@ -2962,6 +3338,9 @@ export class GameScene extends Phaser.Scene {
               }
               if (p.explosiveRadius > 0) {
                 this.detonateExplosion(p.x, p.y, p.explosiveRadius, p.damage, false, p.damageType, p.statusProcs);
+                if (p.leaveFireZone) {
+                  this.spawnSpecialFireZone(p.x, p.y, 58, Math.round(p.damage * 0.24), 4.2);
+                }
                 consumed = true;
                 break;
               } else if (p.blastRatio > 0 && !this.isCoopGuest()) {
@@ -3023,21 +3402,64 @@ export class GameScene extends Phaser.Scene {
       prop.sprite.setVisible(false);
       prop.shadow.setVisible(false);
       if (prop.kind === 'barrel') {
-        const isToxicBarrel = this.regionId === 'toxic_marsh' || this.regionId === 'toxic_nest';
-        this.detonateExplosion(
-          prop.x,
-          prop.y,
-          96,
-          58,
-          true,
-          isToxicBarrel ? 'acid' : 'explosive',
-          isToxicBarrel
-            ? [
-                { statusId: 'toxicity', duration: 5.0, tickDamage: 6 },
-                { statusId: 'corrosion', duration: 4.5, stacks: 2 },
-              ]
-            : [{ statusId: 'burning', duration: 4.0, tickDamage: 6 }],
-        );
+        const cType = prop.canisterType ?? (this.regionId === 'toxic_marsh' || this.regionId === 'toxic_nest' ? 'toxic' : 'fire');
+        if (cType === 'cryo') {
+          this.audio.playExplosion();
+          this.addTrauma(0.32);
+          this.dealAreaDamage(
+            prop.x,
+            prop.y,
+            118,
+            52,
+            0x22d3ee,
+            true,
+            'cryogenic',
+            [
+              { statusId: 'freezing', duration: 4.5, intensity: 85 },
+              { statusId: 'fractured', duration: 4.0 },
+            ],
+          );
+          this.spawnFloatingText(prop.x, prop.y - 16, 'CRYO CANISTER!', '#22d3ee');
+        } else if (cType === 'emp') {
+          this.audio.playExplosion();
+          this.addTrauma(0.32);
+          this.dealAreaDamage(
+            prop.x,
+            prop.y,
+            118,
+            54,
+            0x60a5fa,
+            true,
+            'electric',
+            [
+              { statusId: 'electricity', duration: 4.5, tickDamage: 7 },
+              { statusId: 'shock', duration: 2.4, intensity: 65 },
+            ],
+          );
+          const nearHostile = this.enemies.find(
+            (e) => e.active && e.koTimer <= 0 && Math.hypot(e.x - prop.x, e.y - prop.y) <= 185,
+          );
+          if (nearHostile) {
+            this.triggerChainLightning(nearHostile, 44, 5);
+          }
+          this.spawnFloatingText(prop.x, prop.y - 16, 'EMP SHOCK!', '#60a5fa');
+        } else {
+          const isToxicBarrel = cType === 'toxic';
+          this.detonateExplosion(
+            prop.x,
+            prop.y,
+            96,
+            58,
+            true,
+            isToxicBarrel ? 'acid' : 'explosive',
+            isToxicBarrel
+              ? [
+                  { statusId: 'toxicity', duration: 5.0, tickDamage: 6 },
+                  { statusId: 'corrosion', duration: 4.5, stacks: 2 },
+                ]
+              : [{ statusId: 'burning', duration: 4.0, tickDamage: 6 }],
+          );
+        }
       } else if (prop.kind === 'secret_wall') {
         this.saveSys.recordSecretLocationDiscovered(
           prop.isPassageWall ? 'concealed_passage' : 'breakable_wall',
@@ -3066,6 +3488,11 @@ export class GameScene extends Phaser.Scene {
         }
         this.spawnPickup('ammo', prop.x, prop.y + 14, 1);
         this.spawnRandomWeaponDrop(prop.x, prop.y - 10);
+        if (Math.random() < 0.65) {
+          this.spawnSpecialWeaponDrop(prop.x + 22, prop.y - 6);
+        }
+        this.grantRunMaterials({ weaponParts: 2, advancedComponents: 1 }, prop.x, prop.y - 22);
+        this.awardSpecialDiscoveryOrFragment('leopard_fire_crossbow', prop.x, prop.y);
         if (!this.hasKeycardInRun && !this.keycardDropObj) {
           this.spawnKeycardDrop(prop.x + 12, prop.y);
         }
@@ -3074,6 +3501,10 @@ export class GameScene extends Phaser.Scene {
         this.waveStashesOpened += 1;
         const stashScrap = 6 + Math.floor(Math.random() * 7); // 6–12 scrap
         this.spawnPickup('scrap', prop.x, prop.y, stashScrap);
+        this.grantRunMaterials({ weaponParts: 1 });
+        if (Math.random() < 0.35) {
+          this.awardSpecialDiscoveryOrFragment('leopard_fire_crossbow', prop.x, prop.y);
+        }
         if (!this.hasKeycardInRun && !this.keycardDropObj && Math.random() < 0.6) {
           this.spawnKeycardDrop(prop.x - 10, prop.y + 6);
         } else if (Math.random() < 0.35) {
@@ -3227,6 +3658,7 @@ export class GameScene extends Phaser.Scene {
       sourceId?: string;
       isExecutionEligible?: boolean;
       allowSecondaryReactions?: boolean;
+      armorPenetration?: number;
     },
   ): void {
     if (!e.active || e.koTimer > 0 || e.hp <= 0) return;
@@ -3248,6 +3680,12 @@ export class GameScene extends Phaser.Scene {
     const dmgType: DamageType =
       combatOpts?.damageType ?? (applySlow && slowKind === 'cryo' ? 'cryogenic' : applySlow ? 'toxic' : 'physical');
 
+    if (dmgType === 'electric') {
+      this.saveSys.advanceSpecialChallenges({ electricKillsOrHits: 1 });
+    } else if (dmgType === 'cryogenic') {
+      this.saveSys.advanceSpecialChallenges({ cryoShatterHits: 1 });
+    }
+
     const res = this.combatEngine.applyAttack(
       {
         sourceId: combatOpts?.sourceId ?? 'local_player',
@@ -3258,6 +3696,10 @@ export class GameScene extends Phaser.Scene {
         isCrit,
         critMultiplier: stats.critMultiplier,
         statusApplications: statusApps,
+        modifiers:
+          combatOpts?.armorPenetration && combatOpts.armorPenetration > 0
+            ? [{ id: 'weapon_ap', armorPenetration: combatOpts.armorPenetration }]
+            : undefined,
         isExecutionEligible: combatOpts?.isExecutionEligible ?? isCrit,
         allowSecondaryReactions: combatOpts?.allowSecondaryReactions ?? true,
         attackerTraits: {
@@ -3309,17 +3751,79 @@ export class GameScene extends Phaser.Scene {
     this.spawnDecal('decal_ichor', e.x, e.y, Number(def.color.replace('#', '0x')), 0.65);
     this.hitstopTimer = Math.max(this.hitstopTimer, 0.025);
     this.kills += 1;
+
+    // Adrenaline Combo & Overdrive Momentum
+    const prevCombo = this.comboCount;
+    this.comboCount += 1;
+    this.comboTimer = 3.8;
+    if (this.comboCount >= 3) {
+      this.audio.playComboTick(this.comboCount);
+    }
+    if (prevCombo < 8 && this.comboCount >= 8) {
+      this.spawnFloatingText(this.playerX, this.playerY - 34, 'OVERDRIVE! +ROF +SPD', '#fbbf24');
+    }
+
     if (e.lastHitWasCrit) {
       this.waveCritKills += 1;
+      this.saveSys.advanceSpecialChallenges({ critKills: 1 });
+      if (this.dashCooldown > 0) {
+        this.dashCooldown = Math.max(0, this.dashCooldown - 0.45);
+      }
+      this.spawnParticleBurst(e.x, e.y, 10, 0xfacc15, 165);
+      if (this.comboCount >= 4) {
+        this.spawnFloatingText(e.x, e.y - 20, 'EXECUTION!', '#facc15');
+      }
     }
-    this.score += def.scoreValue * (e.isMiniBoss ? 3 : 1);
+    this.score += def.scoreValue * (e.isMiniBoss ? 3 : 1) * (this.comboCount >= 8 ? 1.25 : 1);
+    this.score = Math.round(this.score);
 
     if (wasPrimedExploder) {
       const chainR = Math.round((def.explodeRadius ?? 88) * 0.72);
       this.detonateExplosion(e.x, e.y, chainR, Math.round(e.damage * 0.7), true, 'explosive');
     }
 
-    const rawKillHeal = stats.healOnKill + (this.mutantFormTimer > 0 ? 3 : 0);
+    // Loop Universe Anomaly: Elite/Champion echoes fire unstable void splitters on death
+    if (this.loopCount > 0 && (e.isMiniBoss || def.id === 'elite' || def.id === 'security_mech')) {
+      const boltCount = Math.min(6, 2 + this.loopCount);
+      for (let b = 0; b < boltCount; b++) {
+        const ang = (b / boltCount) * Math.PI * 2 + Math.random() * 0.4;
+        this.spawnProjectile({
+          fromPlayer: false,
+          x: e.x,
+          y: e.y,
+          vx: Math.cos(ang) * 215,
+          vy: Math.sin(ang) * 215,
+          damage: Math.max(10, Math.round(e.damage * 0.65)),
+          damageType: 'energy',
+          isCrit: false,
+          knockback: 0,
+          rangeLeft: 320,
+          piercingLeft: 0,
+          explosiveRadius: 0,
+          blastRatio: 0,
+          isToxic: false,
+          isFlame: false,
+          texture: 'proj_void',
+          angle: ang,
+        });
+      }
+    }
+
+    // Loop Character Ascension: Toxin Plague Catalyst acid burst on poisoned death
+    if (
+      this.loopCount > 0 &&
+      this.characterId === 'toxin' &&
+      (e.slowTimer > 0 || this.combatEngine.statuses.hasStatus(`enemy_${e.uid}`, 'toxicity'))
+    ) {
+      this.dealAreaDamage(e.x, e.y, 82, Math.round(28 * stats.damageMultiplier), 0x76ff3a, true, 'toxic', [
+        { statusId: 'toxicity', duration: 4.0, tickDamage: 5 },
+      ]);
+    }
+
+    const shrineHeal =
+      this.shrineLifestealChance > 0 && Math.random() < this.shrineLifestealChance ? 3 : 0;
+    const morphLoopHeal = this.loopCount > 0 && this.characterId === 'morph' && this.mutantFormTimer > 0 ? 6 : 0;
+    const rawKillHeal = stats.healOnKill + (this.mutantFormTimer > 0 ? 3 : 0) + shrineHeal + morphLoopHeal;
     if (rawKillHeal > 0 && this.playerHp < stats.maxHp && !this.playerDowned) {
       const effHeal = this.combatEngine.calculateEffectiveHeal('local_player', rawKillHeal);
       this.playerHp = Math.min(stats.maxHp, this.playerHp + effHeal);
@@ -3331,6 +3835,7 @@ export class GameScene extends Phaser.Scene {
   private dropEnemyLoot(e: EnemyObj): void {
     const def = ENEMIES[e.defId];
     const stats = this.getCurrentPlayerStats();
+    const loopUniv = getLoopUniverse(this.loopCount);
     this.spawnPickup('xp', e.x, e.y, def.xpValue * (e.isMiniBoss ? 2 : 1));
     const scrapDrop = rollEnemyScrapDrop(def, { isMiniBoss: e.isMiniBoss });
     if (scrapDrop.amount > 0) {
@@ -3339,8 +3844,33 @@ export class GameScene extends Phaser.Scene {
         this.spawnFloatingText(e.x, e.y - 22, 'RARE SALVAGE!', '#fef08a');
       }
     }
+    if (e.isMiniBoss || def.id === 'elite' || def.id === 'security_mech') {
+      this.grantRunMaterials({
+        weaponParts: e.isMiniBoss ? 2 : 1,
+        advancedComponents: e.isMiniBoss && Math.random() < 0.45 ? 1 : 0,
+      });
+      if (e.isMiniBoss && Math.random() < 0.25) {
+        const fragPool: SpecialWeaponId[] = [
+          'thunder_hammer',
+          'leopard_fire_crossbow',
+          'frostbite_cannon',
+          'void_reaper',
+        ];
+        const chosen = fragPool[Math.floor(Math.random() * fragPool.length)];
+        this.awardSpecialDiscoveryOrFragment(chosen, e.x, e.y);
+      }
+    } else if (Math.random() < 0.14) {
+      this.grantRunMaterials({ weaponParts: 1 });
+    }
+    const specialDropRoll = e.isMiniBoss
+      ? (loopUniv ? loopUniv.specialDropChance : 0.24)
+      : loopUniv && (def.id === 'elite' || def.id === 'security_mech')
+        ? loopUniv.specialDropChance * 0.45
+        : 0;
     const ammoChance = (e.isMiniBoss ? 0.55 : 0.14) * stats.ammoYieldMultiplier;
-    if (Math.random() < ammoChance) {
+    if (specialDropRoll > 0 && Math.random() < specialDropRoll) {
+      this.spawnSpecialWeaponDrop(e.x + 14, e.y);
+    } else if (Math.random() < ammoChance) {
       this.spawnPickup('ammo', e.x - 10, e.y + 6, 1);
     } else if (Math.random() < (e.isMiniBoss ? 0.35 : 0.08)) {
       this.spawnPickup('medkit', e.x - 10, e.y + 6, e.isMiniBoss ? 30 : 22);
@@ -3353,8 +3883,26 @@ export class GameScene extends Phaser.Scene {
     const unlocked = this.saveSys.getData().unlockedWeapons;
     const candidates = WEAPON_LIST.filter((w) => unlocked.includes(w.id));
     const chosen = candidates[Math.floor(Math.random() * candidates.length)] ?? WEAPONS.shotgun;
-    const rarity = rollWeaponRarity(this.wave);
+    const rarity = rollWeaponRarity(this.wave + this.loopCount * 4);
     this.spawnPickup('weapon', x, y, 1, chosen.id, rarity);
+  }
+
+  private spawnSpecialWeaponDrop(x: number, y: number, forcedId?: SpecialWeaponId): void {
+    const save = this.saveSys.getData();
+    const unlockedSpecials = SPECIAL_WEAPON_ORDER.filter(
+      (id) => save.specialWeapons[id]?.state === 'unlocked',
+    );
+    const discoveredSpecials = SPECIAL_WEAPON_ORDER.filter(
+      (id) => save.specialWeapons[id]?.state === 'discovered',
+    );
+    const pool =
+      unlockedSpecials.length > 0
+        ? unlockedSpecials
+        : discoveredSpecials.length > 0
+          ? discoveredSpecials
+          : SPECIAL_WEAPON_ORDER;
+    const chosen = forcedId ?? pool[Math.floor(Math.random() * pool.length)] ?? 'thunder_hammer';
+    this.spawnPickup('weapon', x, y, 1, 'energy_cannon', 'legendary', chosen);
   }
 
   private damageBoss(
@@ -3364,11 +3912,17 @@ export class GameScene extends Phaser.Scene {
       damageType?: DamageType;
       statusProcs?: StatusApplicationInput[];
       sourceId?: string;
+      armorPenetration?: number;
     },
   ): void {
     if (!this.boss.active || this.boss.hp <= 0) return;
     const stats = this.getCurrentPlayerStats();
     const ent = this.syncBossCombatEntity();
+    if (combatOpts?.damageType === 'electric') {
+      this.saveSys.advanceSpecialChallenges({ electricKillsOrHits: 1 });
+    } else if (combatOpts?.damageType === 'cryogenic') {
+      this.saveSys.advanceSpecialChallenges({ cryoShatterHits: 1 });
+    }
     const res = this.combatEngine.applyAttack(
       {
         sourceId: combatOpts?.sourceId ?? 'local_player',
@@ -3379,6 +3933,10 @@ export class GameScene extends Phaser.Scene {
         isCrit,
         critMultiplier: stats.critMultiplier,
         statusApplications: combatOpts?.statusProcs,
+        modifiers:
+          combatOpts?.armorPenetration && combatOpts.armorPenetration > 0
+            ? [{ id: 'weapon_ap', armorPenetration: combatOpts.armorPenetration }]
+            : undefined,
         isExecutionEligible: isCrit,
         allowSecondaryReactions: true,
         attackerTraits: {
@@ -3421,6 +3979,10 @@ export class GameScene extends Phaser.Scene {
     this.boss.statusGfx.setVisible(false);
     this.combatEngine.removeEntity('boss_active');
     this.bossesDefeated += 1;
+    this.saveSys.advanceSpecialChallenges({
+      bossKills: 1,
+      highWaveOrReactorCleared: def.id === 'the_reactor' ? 1 : 0,
+    });
     this.score += def.scoreValue;
     const baseBossScrap = rollBossScrapReward(def);
     const totalBossScrap = Math.round(baseBossScrap * stats.scrapMultiplier);
@@ -3430,17 +3992,42 @@ export class GameScene extends Phaser.Scene {
     this.gainXp(def.xpValue);
     this.detonateExplosion(this.boss.x, this.boss.y, 120, 0);
     this.spawnFloatingText(this.boss.x, this.boss.y - 26, `+${totalBossScrap} BOSS SCRAP`, '#fbbf24');
+
+    // Boss weapon materials & Special Weapon fragment / discovery rewards
+    this.grantRunMaterials(
+      {
+        weaponParts: def.isSecretOrFinal ? 5 : 3,
+        advancedComponents: def.isSecretOrFinal ? 3 : 2,
+        energyCores: def.isSecretOrFinal || def.id === 'the_reactor' ? 2 : 1,
+      },
+      this.boss.x,
+      this.boss.y - 40,
+    );
+    const bossFragmentMap: Partial<Record<BossId, SpecialWeaponId>> = {
+      iron_titan: 'thunder_hammer',
+      aegis_prototype: 'thunder_hammer',
+      bunker_commander: 'leopard_fire_crossbow',
+      toxic_queen: 'leopard_fire_crossbow',
+      brood_alpha: 'leopard_fire_crossbow',
+      core_leviathan: 'frostbite_cannon',
+      the_reactor: 'apocalypse',
+      void_harbinger: 'void_reaper',
+    };
+    const specReward = bossFragmentMap[def.id] ?? SPECIAL_WEAPON_ORDER[this.bossesDefeated % SPECIAL_WEAPON_ORDER.length];
+    this.awardSpecialDiscoveryOrFragment(specReward, this.boss.x, this.boss.y - 12);
+
     for (let i = 0; i < 3; i++) {
       const ang = (i / 3) * Math.PI * 2;
       this.spawnPickup('scrap', this.boss.x + Math.cos(ang) * 26, this.boss.y + Math.sin(ang) * 26, orbEach);
     }
     this.spawnPickup('medkit', this.boss.x - 16, this.boss.y, 35);
     this.spawnPickup('ammo', this.boss.x + 16, this.boss.y, 1);
-    this.spawnRandomWeaponDrop(this.boss.x, this.boss.y + 18);
+    this.spawnRandomWeaponDrop(this.boss.x - 16, this.boss.y + 18);
+    this.spawnSpecialWeaponDrop(this.boss.x + 18, this.boss.y + 18, specReward);
 
-    // Campaign completion after final boss!
+    // Campaign mode: Core boss defeat opens Extraction Beacon OR Dimensional Rift Loop Portal!
     if (this.mode === 'campaign' && this.boss.defId === 'the_reactor') {
-      this.triggerRunEnd(true);
+      this.spawnCampaignLoopOrExtractChoice();
     }
   }
 
@@ -4079,13 +4666,19 @@ export class GameScene extends Phaser.Scene {
       variantId: this.variantId,
       regionName: ARENA_THEMES[this.regionId].name,
       wave: this.wave,
+      loopCount: this.loopCount,
       level: this.level,
       kills: this.kills,
       bossesDefeated: this.bossesDefeated,
       score: this.score,
       scrapEarned: this.scrapEarned,
+      materialsEarned: { ...this.runMaterialsEarned },
       elapsedSeconds: this.elapsedSeconds,
       bossHpRemainingPct: bossHpPct,
+      newlyDiscoveredSpecials: [...this.newlyDiscoveredSpecials],
+      newlyUnlockedHiddenWeapons: [...this.newlyUnlockedHiddenWeapons],
+      newlyUnlockedLoopAbilities: [...this.newlyUnlockedLoopAbilities],
+      achievementsEarned: [...this.achievementsEarned],
     });
 
     this.callbacks.onRunEnded(summary);
@@ -4186,7 +4779,13 @@ export class GameScene extends Phaser.Scene {
       const chosenTarget = selectBestTarget(e.x, e.y, targets);
       const tx = chosenTarget ? chosenTarget.x : this.playerX;
       const ty = chosenTarget ? chosenTarget.y : this.playerY;
-      const stealthedOnly = targets.length === 0;
+      const distToPlayer = Math.hypot(this.playerX - e.x, this.playerY - e.y);
+      const suppressedOutOfRange =
+        this.shotNoiseTimer > 0 &&
+        this.shotNoiseScale < 0.85 &&
+        distToPlayer > Math.round(420 * this.shotNoiseScale) &&
+        e.hp >= e.maxHp;
+      const stealthedOnly = targets.length === 0 || suppressedOutOfRange;
 
       if (isFrozen) {
         e.vx *= 0.7;
@@ -4606,6 +5205,7 @@ export class GameScene extends Phaser.Scene {
 
   private spawnBoss(bossId: BossId): void {
     const def = BOSSES[bossId];
+    const loopUniv = getLoopUniverse(this.loopCount);
     const spawnPt =
       this.layout.enemySpawns[Math.floor(Math.random() * this.layout.enemySpawns.length)] ??
       this.layout.portalPoint;
@@ -4616,11 +5216,15 @@ export class GameScene extends Phaser.Scene {
     this.boss.y = spawnPt.y;
     this.boss.vx = 0;
     this.boss.vy = 0;
-    this.boss.maxHp = Math.round(def.maxHp * (1 + Math.floor((this.wave - 1) / 3) * 0.35));
+    this.boss.maxHp = Math.round(
+      def.maxHp *
+        (1 + Math.floor((this.wave - 1) / 3) * 0.35) *
+        (loopUniv ? loopUniv.enemyHpMult : 1),
+    );
     this.boss.hp = this.boss.maxHp;
     this.boss.radius = def.radius;
     this.boss.phase = 1;
-    this.boss.actionTimer = 1.6;
+    this.boss.actionTimer = loopUniv ? 1.25 : 1.6;
     this.boss.telegraphTimer = 0;
     this.boss.pendingPattern = null;
     this.boss.flashTimer = 0;
@@ -4797,13 +5401,13 @@ export class GameScene extends Phaser.Scene {
         this.damagePlayer(26, { damageType: 'physical', sourceId: 'boss_active' });
       }
     } else if (pat === 'radial') {
-      const count = this.boss.phase === 2 ? 14 : 10;
+      const count = (this.boss.phase === 2 ? 14 : 10) + Math.min(8, this.loopCount * 4);
       const base = Math.atan2(this.playerY - this.boss.y, this.playerX - this.boss.x);
       const isAcid = this.boss.defId === 'toxic_queen' || this.boss.defId === 'brood_alpha';
       const tex =
         isAcid
           ? 'proj_toxic'
-          : this.boss.defId === 'void_harbinger'
+          : this.boss.defId === 'void_harbinger' || this.loopCount > 0
             ? 'proj_void'
             : this.boss.defId === 'core_leviathan'
               ? 'proj_plasma'
@@ -4825,9 +5429,9 @@ export class GameScene extends Phaser.Scene {
           fromPlayer: false,
           x: this.boss.x,
           y: this.boss.y,
-          vx: Math.cos(a) * 285,
-          vy: Math.sin(a) * 285,
-          damage: 18,
+          vx: Math.cos(a) * (285 + Math.min(90, this.loopCount * 22)),
+          vy: Math.sin(a) * (285 + Math.min(90, this.loopCount * 22)),
+          damage: 18 + this.loopCount * 3,
           damageType: bossDmgType,
           statusProcs: bossProcs,
           isCrit: false,
@@ -4911,6 +5515,7 @@ export class GameScene extends Phaser.Scene {
       sy = chosen.y;
     }
 
+    const loopUniv = getLoopUniverse(this.loopCount);
     slot.active = true;
     slot.isMiniBoss = isMiniBoss;
     slot.lastHitWasCrit = false;
@@ -4919,18 +5524,29 @@ export class GameScene extends Phaser.Scene {
     slot.y = sy;
     slot.vx = 0;
     slot.vy = 0;
-    slot.maxHp = Math.round(def.maxHp * cfg.hpScale * (isMiniBoss ? 2.25 : 1));
+    slot.maxHp = Math.round(
+      def.maxHp *
+        cfg.hpScale *
+        (isMiniBoss ? 2.25 : 1) *
+        (loopUniv ? loopUniv.enemyHpMult : 1),
+    );
     slot.hp = slot.maxHp;
     slot.maxShieldHp =
       defId === 'elite' || defId === 'security_mech'
         ? Math.round(slot.maxHp * 0.35)
-        : isMiniBoss
+        : isMiniBoss || (loopUniv && (slot.uid % 4 === 0))
           ? Math.round(slot.maxHp * 0.25)
           : 0;
     slot.shieldHp = slot.maxShieldHp;
     slot.shieldCooldown = 0;
-    slot.speed = def.speed * cfg.speedScale * (isMiniBoss ? 1.08 : 1);
-    slot.damage = Math.round(def.damage * (isMiniBoss ? 1.25 : 1));
+    slot.speed =
+      def.speed *
+      cfg.speedScale *
+      (isMiniBoss ? 1.08 : 1) *
+      (loopUniv ? loopUniv.enemySpeedMult : 1);
+    slot.damage = Math.round(
+      def.damage * (isMiniBoss ? 1.25 : 1) * (1 + this.loopCount * 0.14),
+    );
     slot.radius = Math.round(def.radius * (isMiniBoss ? 1.22 : 1));
     slot.attackCooldown = 0.4 + Math.random() * 0.5;
     slot.windupTimer = 0;
@@ -4980,6 +5596,9 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateWaveAndPortal(dt: number): void {
+    if (this.campaignPortalChoice?.active) {
+      return;
+    }
     const secretDef = this.activeSecretArena ? SECRET_ARENAS[this.activeSecretArena] : null;
     const cfg = getWaveConfig(this.wave, this.mode);
     const activeEnemyCount = this.enemies.filter((e) => e.active).length;
@@ -5069,6 +5688,21 @@ export class GameScene extends Phaser.Scene {
           });
           this.scrapEarned += breakdown.total;
           this.score += breakdown.total * 5;
+          this.grantRunMaterials({
+            weaponParts: 1 + Math.floor(this.wave / 3),
+            advancedComponents: this.wave >= 3 ? (this.wave % 2 === 1 ? 1 : 0) : 0,
+            energyCores: cfg.isBossWave || this.wave >= 6 ? 1 : 0,
+          });
+          if (this.wave >= 5) {
+            this.saveSys.discoverSpecialWeapon('void_reaper');
+          }
+          if (this.wave >= 6) {
+            this.saveSys.advanceSpecialChallenges({ voidOrSecretSurvived: 1 });
+          }
+          if (this.wave >= 8) {
+            this.saveSys.discoverSpecialWeapon('apocalypse');
+            this.saveSys.advanceSpecialChallenges({ highWaveOrReactorCleared: 1 });
+          }
           const tags: string[] = [];
           if (breakdown.noDamage > 0) tags.push('FLAWLESS');
           if (breakdown.efficient > 0) tags.push('FAST');
@@ -5157,6 +5791,7 @@ export class GameScene extends Phaser.Scene {
     value: number,
     weaponId?: WeaponId,
     rarity?: WeaponRarity,
+    specialWeaponId?: SpecialWeaponId,
   ): void {
     const slot = this.pickups.find((p) => !p.active);
     if (!slot) return;
@@ -5166,10 +5801,17 @@ export class GameScene extends Phaser.Scene {
     slot.y = y;
     slot.value = value;
     slot.weaponId = weaponId;
+    slot.specialWeaponId = specialWeaponId;
     slot.rarity = rarity;
-    slot.ttl = 26;
+    slot.ttl = specialWeaponId ? 42 : 26;
 
-    if (kind === 'weapon' && weaponId) {
+    if (kind === 'weapon' && specialWeaponId) {
+      const sDef = SPECIAL_WEAPONS[specialWeaponId];
+      slot.sprite.anims.stop();
+      slot.sprite.setTexture(`special_${specialWeaponId}`);
+      const sColor = Number(sDef.accentColor.replace('#', '0x'));
+      slot.glow.setTexture('fx_light_white').setTint(sColor).setScale(0.9).setAlpha(0.75);
+    } else if (kind === 'weapon' && weaponId) {
       slot.sprite.anims.stop();
       slot.sprite.setTexture(`weapon_${weaponId}`);
       const rColor = rarity ? Number(RARITY_MULTIPLIERS[rarity].color.replace('#', '0x')) : 0xfacc15;
@@ -5201,7 +5843,20 @@ export class GameScene extends Phaser.Scene {
     slot.glow.setPosition(x, y).setVisible(true);
     slot.label?.destroy();
     slot.label = undefined;
-    if (kind === 'weapon' && weaponId && rarity) {
+    if (kind === 'weapon' && specialWeaponId) {
+      const sDef = SPECIAL_WEAPONS[specialWeaponId];
+      slot.label = this.add
+        .text(x, y - 20, `[PROTOTYPE] ${sDef.name}`, {
+          fontFamily: 'IBM Plex Mono, monospace',
+          fontSize: '10px',
+          fontStyle: 'bold',
+          color: sDef.accentColor,
+          stroke: '#090b0c',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5)
+        .setDepth(10);
+    } else if (kind === 'weapon' && weaponId && rarity) {
       slot.label = this.add
         .text(x, y - 18, `${RARITY_MULTIPLIERS[rarity].label} ${WEAPONS[weaponId].name}`, {
           fontFamily: 'IBM Plex Mono, monospace',
@@ -5217,6 +5872,7 @@ export class GameScene extends Phaser.Scene {
 
   private updatePickups(dt: number): void {
     const stats = this.getCurrentPlayerStats();
+    const autoPickupWeapons = this.saveSys.getData().settings.autoPickupWeapons;
     for (const pk of this.pickups) {
       if (!pk.active) continue;
       pk.ttl -= dt;
@@ -5248,6 +5904,11 @@ export class GameScene extends Phaser.Scene {
         .setAlpha((pk.kind === 'weapon' ? 0.58 : 0.36) + Math.sin(this.elapsedSeconds * 5.2 + pk.bobPhase) * 0.14);
       if (pk.label) {
         pk.label.setPosition(pk.x, pk.y - 18 + bob);
+      }
+
+      // Ground weapons require manual [E] / mobile Interact unless autoPickupWeapons is enabled
+      if (pk.kind === 'weapon' && !autoPickupWeapons) {
+        continue;
       }
 
       if (dist <= 22 && !this.playerDowned) {
@@ -5283,15 +5944,15 @@ export class GameScene extends Phaser.Scene {
       this.spawnFloatingText(pk.x, pk.y - 10, `+${effectiveHeal} HP`, '#4ade80');
     } else if (pk.kind === 'ammo') {
       for (const w of this.weaponSlots) {
-        if (!w) continue;
-        const def = WEAPONS[w.defId];
-        const add = Math.round(def.magSize * 1.5 * stats.ammoYieldMultiplier);
-        const cap = Math.round(def.reserveMax * stats.reserveBonusRatio);
+        if (!w || w.isTemporarySpecial) continue;
+        const mod = this.getWeaponStats(w.defId);
+        const add = Math.round(mod.magSize * 1.5 * stats.ammoYieldMultiplier);
+        const cap = Math.round(mod.reserveMax * stats.reserveBonusRatio);
         w.reserveAmmo = Math.min(cap, w.reserveAmmo + add);
       }
       this.spawnFloatingText(pk.x, pk.y - 10, '+AMMO', '#38bdf8');
     } else if (pk.kind === 'weapon' && pk.weaponId && pk.rarity) {
-      this.equipPickedWeapon(pk.weaponId, pk.rarity);
+      this.equipPickedWeapon(pk.weaponId, pk.rarity, pk.specialWeaponId);
     }
 
     pk.active = false;
@@ -5303,14 +5964,64 @@ export class GameScene extends Phaser.Scene {
     this.pushHudSnapshot();
   }
 
-  private equipPickedWeapon(weaponId: WeaponId, rarity: WeaponRarity): void {
+  private equipPickedWeapon(
+    weaponId: WeaponId,
+    rarity: WeaponRarity,
+    specialWeaponId?: SpecialWeaponId,
+  ): void {
+    if (specialWeaponId) {
+      const sDef = SPECIAL_WEAPONS[specialWeaponId];
+      const level = this.saveSys.getData().specialWeapons[specialWeaponId]?.level ?? 1;
+      const specStats = computeSpecialWeaponStats(specialWeaponId, level);
+      const charges = specStats.inRunCharges;
+      const newSpecInst: WeaponInstance = {
+        defId: weaponId,
+        rarity: 'legendary',
+        magAmmo: charges,
+        reserveAmmo: 0,
+        reloading: false,
+        reloadProgress: 0,
+        isTemporarySpecial: true,
+        specialWeaponId,
+        finiteCharges: charges,
+        maxFiniteCharges: charges,
+      };
+      if (this.weaponSlots[1] === null) {
+        this.weaponSlots[1] = newSpecInst;
+        this.activeSlot = 1;
+      } else {
+        const displaced = this.weaponSlots[this.activeSlot];
+        if (displaced && !displaced.isTemporarySpecial) {
+          this.spawnPickup(
+            'weapon',
+            this.playerX + 18,
+            this.playerY + 10,
+            1,
+            displaced.defId,
+            displaced.rarity,
+          );
+        }
+        this.weaponSlots[this.activeSlot] = newSpecInst;
+      }
+      this.applyWeaponSpriteVisual(newSpecInst);
+      this.audio.playSecretDiscovered();
+      this.spawnFloatingText(
+        this.playerX,
+        this.playerY - 26,
+        `EQUIPPED ${sDef.name.toUpperCase()} (${charges} CHG)`,
+        sDef.accentColor,
+      );
+      return;
+    }
+
     const def = WEAPONS[weaponId];
+    const mod = this.getWeaponStats(weaponId);
     const stats = this.getCurrentPlayerStats();
     const newInst: WeaponInstance = {
       defId: weaponId,
       rarity,
-      magAmmo: def.magSize,
-      reserveAmmo: Math.round(def.reserveMax * 0.65 * stats.reserveBonusRatio),
+      magAmmo: mod.magSize,
+      reserveAmmo: Math.round(mod.reserveMax * 0.65 * stats.reserveBonusRatio),
       reloading: false,
       reloadProgress: 0,
     };
@@ -5318,16 +6029,27 @@ export class GameScene extends Phaser.Scene {
     if (this.weaponSlots[1] === null) {
       this.weaponSlots[1] = newInst;
       this.activeSlot = 1;
-    } else if (this.weaponSlots[0].defId === weaponId) {
+    } else if (!this.weaponSlots[0].isTemporarySpecial && this.weaponSlots[0].defId === weaponId) {
       this.weaponSlots[0] = newInst;
       this.activeSlot = 0;
-    } else if (this.weaponSlots[1].defId === weaponId) {
+    } else if (!this.weaponSlots[1].isTemporarySpecial && this.weaponSlots[1].defId === weaponId) {
       this.weaponSlots[1] = newInst;
       this.activeSlot = 1;
     } else {
+      const displaced = this.weaponSlots[this.activeSlot];
+      if (displaced && !displaced.isTemporarySpecial && displaced.defId !== weaponId) {
+        this.spawnPickup(
+          'weapon',
+          this.playerX + 18,
+          this.playerY + 10,
+          1,
+          displaced.defId,
+          displaced.rarity,
+        );
+      }
       this.weaponSlots[this.activeSlot] = newInst;
     }
-    this.playerWeaponSprite.setTexture(`weapon_${weaponId}`);
+    this.applyWeaponSpriteVisual(newInst);
     this.spawnFloatingText(
       this.playerX,
       this.playerY - 22,
@@ -5379,8 +6101,8 @@ export class GameScene extends Phaser.Scene {
       .setAlpha(0.55)
       .setScale(0.65);
     const sprite = this.add.image(x, y, 'pickup_keycard').setDepth(3);
-    this.arenaGroup.add(light);
-    this.arenaGroup.add(sprite);
+    this.arenaGroup?.add(light);
+    this.arenaGroup?.add(sprite);
     this.keycardDropObj = { x, y, collected: false, sprite, light };
   }
 
@@ -5556,6 +6278,9 @@ export class GameScene extends Phaser.Scene {
       const isNew = this.saveSys.recordDataFragment(nextFrag.id);
       this.score += 120;
       this.gainXp(18);
+      this.grantRunMaterials({ weaponParts: 1, advancedComponents: 1 });
+      const specId = SPECIAL_WEAPON_ORDER[this.wave % SPECIAL_WEAPON_ORDER.length];
+      this.awardSpecialDiscoveryOrFragment(specId, this.fragmentPickupObj.x, this.fragmentPickupObj.y);
       this.audio.playSecretDiscovered();
       this.showBanner(
         isNew
@@ -5931,6 +6656,911 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private getWeaponStats(weaponId: WeaponId) {
+    return computeModifiedWeaponStats(weaponId, this.saveSys.getWeaponProgress(weaponId));
+  }
+
+  private applyWeaponSpriteVisual(weapon: WeaponInstance): void {
+    if (!this.playerWeaponSprite) return;
+    if (weapon.isTemporarySpecial && weapon.specialWeaponId) {
+      const spec = SPECIAL_WEAPON_ATTACH_SPECS[weapon.specialWeaponId];
+      this.playerWeaponSprite
+        .setTexture(`special_${weapon.specialWeaponId}`)
+        .setOrigin(spec.gripOriginX, spec.gripOriginY);
+      return;
+    }
+    const prog = this.saveSys.getWeaponProgress(weapon.defId);
+    const texKey = ensureCustomWeaponTexture(this, weapon.defId, prog.attachments, prog.level);
+    const origin = getCustomWeaponGripOrigin(weapon.defId);
+    this.playerWeaponSprite.setTexture(texKey).setOrigin(origin.x, origin.y);
+  }
+
+  private grantRunMaterials(
+    delta: Partial<WeaponMaterials>,
+    floatX?: number,
+    floatY?: number,
+  ): void {
+    const wp = delta.weaponParts ?? 0;
+    const ac = delta.advancedComponents ?? 0;
+    const ec = delta.energyCores ?? 0;
+    if (wp <= 0 && ac <= 0 && ec <= 0) return;
+    this.runMaterialsEarned.weaponParts += wp;
+    this.runMaterialsEarned.advancedComponents += ac;
+    this.runMaterialsEarned.energyCores += ec;
+    this.saveSys.addMaterials({
+      weaponParts: wp,
+      advancedComponents: ac,
+      energyCores: ec,
+    });
+    if (floatX !== undefined && floatY !== undefined) {
+      const parts: string[] = [];
+      if (wp > 0) parts.push(`+${wp} PARTS`);
+      if (ac > 0) parts.push(`+${ac} COMP`);
+      if (ec > 0) parts.push(`+${ec} CORE`);
+      if (parts.length > 0) {
+        this.spawnFloatingText(floatX, floatY, parts.join(' · '), '#38bdf8');
+      }
+    }
+  }
+
+  private awardSpecialDiscoveryOrFragment(
+    specialId: SpecialWeaponId,
+    x: number,
+    y: number,
+  ): void {
+    const res = this.saveSys.grantSpecialFragment(specialId, 1);
+    const def = SPECIAL_WEAPONS[specialId];
+    if (res.newlyDiscovered && !this.newlyDiscoveredSpecials.includes(specialId)) {
+      this.newlyDiscoveredSpecials.push(specialId);
+      this.showBanner(`SPECIAL WEAPON DISCOVERED: ${def.name.toUpperCase()}`, 3.0);
+    }
+    this.spawnFloatingText(x, y - 28, `+1 ${def.name.toUpperCase()} FRAGMENT`, def.accentColor);
+  }
+
+  private clearSpecialWeaponEffects(): void {
+    for (const fz of this.specialFireZones) {
+      fz.gfx.destroy();
+    }
+    this.specialFireZones = [];
+    for (const v of this.voidVortices) {
+      v.gfx.destroy();
+    }
+    this.voidVortices = [];
+    for (const m of this.apocalypseMissiles) {
+      m.sprite.destroy();
+    }
+    this.apocalypseMissiles = [];
+  }
+
+  private spawnSpecialFireZone(
+    x: number,
+    y: number,
+    radius: number,
+    damage: number,
+    duration: number,
+  ): void {
+    const gfx = this.add
+      .circle(x, y, radius, 0xf97316, 0.22)
+      .setStrokeStyle(2, 0xfbbf24, 0.72)
+      .setDepth(3);
+    this.specialFireZones.push({
+      x,
+      y,
+      radius,
+      life: duration,
+      tickTimer: 0.15,
+      damage,
+      gfx,
+    });
+  }
+
+  private reflectEnemyProjectilesNear(
+    x: number,
+    y: number,
+    radius: number,
+    tintColor: number,
+  ): number {
+    let count = 0;
+    for (const p of this.projectiles) {
+      if (!p.active || p.fromPlayer) continue;
+      if (Math.hypot(p.x - x, p.y - y) <= radius) {
+        p.fromPlayer = true;
+        p.vx = -p.vx * 2.1;
+        p.vy = -p.vy * 2.1;
+        p.damage = Math.max(24, Math.round(p.damage * 2.5));
+        p.rangeLeft = 520;
+        p.isCrit = true;
+        p.hitIds.clear();
+        p.sprite.setTexture('proj_energy').setTint(tintColor).setRotation(Math.atan2(p.vy, p.vx));
+        this.spawnParticleBurst(p.x, p.y, 4, tintColor, 110);
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  private checkDashPhaseCounter(): void {
+    if (this.phaseCounterCooldown > 0 || this.playerDowned) return;
+    let triggered = false;
+    for (const p of this.projectiles) {
+      if (!p.active || p.fromPlayer) continue;
+      if (Math.hypot(p.x - this.playerX, p.y - this.playerY) <= 34) {
+        triggered = true;
+        break;
+      }
+    }
+    if (!triggered) return;
+
+    this.phaseCounterCooldown = 0.85;
+    this.reflectEnemyProjectilesNear(this.playerX, this.playerY, 76, 0x38bdf8);
+    const stats = this.getCurrentPlayerStats();
+    const maxShieldCap = Math.max(stats.maxShield + 18, 24);
+    this.playerShield = Math.min(maxShieldCap, this.playerShield + 12);
+    const activeW = this.weaponSlots[this.activeSlot];
+    if (activeW && !activeW.isTemporarySpecial) {
+      const mod = this.getWeaponStats(activeW.defId);
+      activeW.magAmmo = mod.magSize;
+      activeW.reloading = false;
+      activeW.reloadProgress = 0;
+    }
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.04);
+    this.audio.playPhaseCounter();
+    this.spawnFloatingText(this.playerX, this.playerY - 28, 'PHASE COUNTER!', '#38bdf8');
+    this.pushHudSnapshot();
+  }
+
+  private updateNearbyInteractable(): void {
+    if (this.playerDowned || this.isEnding) {
+      this.nearbyPrompt = null;
+      this.nearbyInteractTarget = null;
+      return;
+    }
+
+    const interactKeyLabel = formatKeyCodeLabel(this.saveSys.getData().settings.keyBindings.interact);
+
+    // 1. Campaign Loop / Extract Choice Portals
+    if (this.campaignPortalChoice?.active) {
+      const distExtract = Math.hypot(
+        this.playerX - this.campaignPortalChoice.extractX,
+        this.playerY - this.campaignPortalChoice.extractY,
+      );
+      const distRift = Math.hypot(
+        this.playerX - this.campaignPortalChoice.riftX,
+        this.playerY - this.campaignPortalChoice.riftY,
+      );
+      if (distExtract <= 46 && distExtract <= distRift) {
+        this.nearbyInteractTarget = { kind: 'extract' };
+        this.nearbyPrompt = {
+          kind: 'extract',
+          label: 'Extract Victory & Bank Scrap',
+          keyLabel: interactKeyLabel,
+          accentColor: '#76ff3a',
+        };
+        return;
+      }
+      if (distRift <= 46) {
+        this.nearbyInteractTarget = { kind: 'rift' };
+        this.nearbyPrompt = {
+          kind: 'rift',
+          label: `Enter Dimensional Rift (Loop ${this.loopCount + 1})`,
+          keyLabel: interactKeyLabel,
+          accentColor: '#c084fc',
+        };
+        return;
+      }
+    }
+
+    // 2. Combat Shrine
+    if (
+      this.combatShrineObj &&
+      !this.combatShrineObj.used &&
+      Math.hypot(this.playerX - this.combatShrineObj.x, this.playerY - this.combatShrineObj.y) <= 44
+    ) {
+      const def = this.combatShrineObj.def;
+      this.nearbyInteractTarget = { kind: 'shrine' };
+      this.nearbyPrompt = {
+        kind: 'shrine',
+        label: `${def.name} (${def.costLabel} -> ${def.boonDesc})`,
+        keyLabel: interactKeyLabel,
+        accentColor: def.accentColor,
+      };
+      return;
+    }
+
+    // 3. Nearest Ground Weapon Pickup
+    let nearestPk: PickupObj | null = null;
+    let bestDist = 48;
+    for (const pk of this.pickups) {
+      if (!pk.active || pk.kind !== 'weapon' || (!pk.weaponId && !pk.specialWeaponId)) continue;
+      const d = Math.hypot(this.playerX - pk.x, this.playerY - pk.y);
+      if (d < bestDist) {
+        bestDist = d;
+        nearestPk = pk;
+      }
+    }
+    if (nearestPk) {
+      if (nearestPk.specialWeaponId) {
+        const sDef = SPECIAL_WEAPONS[nearestPk.specialWeaponId];
+        this.nearbyInteractTarget = { kind: 'weapon', pickup: nearestPk };
+        this.nearbyPrompt = {
+          kind: 'weapon',
+          label: `Pick up ${sDef.name} (Prototype)`,
+          keyLabel: interactKeyLabel,
+          accentColor: sDef.accentColor,
+        };
+        return;
+      }
+      if (nearestPk.weaponId) {
+        const wDef = WEAPONS[nearestPk.weaponId];
+        const rColor = nearestPk.rarity ? RARITY_MULTIPLIERS[nearestPk.rarity].color : '#fbbf24';
+        const rLabel = nearestPk.rarity ? `${RARITY_MULTIPLIERS[nearestPk.rarity].label} ` : '';
+        this.nearbyInteractTarget = { kind: 'weapon', pickup: nearestPk };
+        this.nearbyPrompt = {
+          kind: 'weapon',
+          label: `Pick up ${rLabel}${wDef.name}`,
+          keyLabel: interactKeyLabel,
+          accentColor: rColor,
+        };
+        return;
+      }
+    }
+
+    this.nearbyPrompt = null;
+    this.nearbyInteractTarget = null;
+  }
+
+  private handleInteractPressed(): void {
+    const target = this.nearbyInteractTarget;
+    if (!target || this.playerDowned || this.isEnding) return;
+
+    if (target.kind === 'extract') {
+      this.campaignPortalChoice = null;
+      this.triggerRunEnd(true);
+      return;
+    }
+    if (target.kind === 'rift') {
+      this.advanceToNextLoop();
+      return;
+    }
+    if (target.kind === 'shrine') {
+      this.applyCombatShrine();
+      return;
+    }
+    if (target.kind === 'weapon') {
+      const pk = target.pickup;
+      if (!pk.active) return;
+      if (this.isCoopGuest() && this.mpClient) {
+        this.mpClient.send({ type: 'pickup:collect', payload: { pickupId: pk.uid } });
+        pk.active = false;
+        pk.sprite.setVisible(false);
+        pk.shadow.setVisible(false);
+        pk.glow.setVisible(false);
+        pk.label?.destroy();
+        pk.label = undefined;
+      } else {
+        this.collectPickup(pk);
+      }
+      this.updateNearbyInteractable();
+      this.pushHudSnapshot();
+    }
+  }
+
+  private applyCombatShrine(): void {
+    if (!this.combatShrineObj || this.combatShrineObj.used) return;
+    const def = this.combatShrineObj.def;
+    const stats = this.getCurrentPlayerStats();
+
+    if (def.id === 'blood_forge') {
+      const hpCost = Math.max(10, Math.round(stats.maxHp * 0.15));
+      if (this.playerHp <= hpCost + 5) {
+        this.spawnFloatingText(this.combatShrineObj.x, this.combatShrineObj.y - 24, 'LOW HULL!', '#ef4444');
+        return;
+      }
+      this.playerHp -= hpCost;
+      this.shrineDamageMult += 0.22;
+      this.shrineLifestealChance = Math.min(0.45, this.shrineLifestealChance + 0.14);
+    } else if (def.id === 'overclocked_barrel') {
+      if (this.scrapEarned < 35) {
+        this.spawnFloatingText(this.combatShrineObj.x, this.combatShrineObj.y - 24, 'NEED 35 SCRAP!', '#f59e0b');
+        return;
+      }
+      this.scrapEarned -= 35;
+      this.shrineFireRateMult += 0.2;
+      this.shrineCritBonus += 0.12;
+    } else if (def.id === 'ricochet_matrix') {
+      if (this.scrapEarned < 25) {
+        this.spawnFloatingText(this.combatShrineObj.x, this.combatShrineObj.y - 24, 'NEED 25 SCRAP!', '#38bdf8');
+        return;
+      }
+      this.scrapEarned -= 25;
+      this.shrineBonusPiercing += 2;
+    } else if (def.id === 'phase_capacitor') {
+      if (this.playerShield < 12 && this.scrapEarned < 20) {
+        this.spawnFloatingText(this.combatShrineObj.x, this.combatShrineObj.y - 24, 'NEED 20 SCRAP!', '#c084fc');
+        return;
+      }
+      if (this.playerShield >= 12) {
+        this.playerShield = Math.max(0, this.playerShield - 15);
+      } else {
+        this.scrapEarned -= 20;
+      }
+      this.shrineCooldownMult *= 0.8;
+    }
+
+    this.combatShrineObj.used = true;
+    this.combatShrineObj.sprite.setAlpha(0.35);
+    this.combatShrineObj.light.setAlpha(0.12);
+    this.combatShrineObj.label.setText(`${def.name} (ACTIVE)`).setAlpha(0.6);
+    this.audio.playSecretDiscovered();
+    this.spawnParticleBurst(this.combatShrineObj.x, this.combatShrineObj.y, 18, Number(def.accentColor.replace('#', '0x')), 150);
+    this.spawnFloatingText(this.playerX, this.playerY - 26, def.boonDesc, def.accentColor);
+    this.updateNearbyInteractable();
+    this.pushHudSnapshot();
+  }
+
+  private spawnCampaignLoopOrExtractChoice(): void {
+    if (this.campaignPortalChoice?.active) return;
+    const cx = this.layout.portalPoint.x;
+    const cy = this.layout.portalPoint.y;
+    const extractPos = this.resolveCircleObstacles(cx - 64, cy, 16);
+    const riftPos = this.resolveCircleObstacles(cx + 64, cy, 16);
+
+    const extractLight = this.add
+      .image(extractPos.x, extractPos.y, 'fx_light_green')
+      .setDepth(2)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0.7)
+      .setScale(1.3);
+    const extractSprite = this.add.sprite(extractPos.x, extractPos.y, 'sheet_portal_exit').setDepth(3).setTint(0x76ff3a);
+    extractSprite.play('anim_portal_exit');
+    const extractLabel = this.add
+      .text(extractPos.x, extractPos.y - 28, 'EXTRACT [VICTORY]', {
+        fontFamily: 'IBM Plex Mono, monospace',
+        fontSize: '10px',
+        fontStyle: 'bold',
+        color: '#76ff3a',
+        stroke: '#090b0c',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setDepth(11);
+
+    const riftLight = this.add
+      .image(riftPos.x, riftPos.y, 'fx_light_cyan')
+      .setDepth(2)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setAlpha(0.75)
+      .setScale(1.45);
+    const riftSprite = this.add.sprite(riftPos.x, riftPos.y, 'sheet_secret_teleporter').setDepth(3).setTint(0xc084fc);
+    riftSprite.play('anim_secret_teleporter');
+    const riftLabel = this.add
+      .text(riftPos.x, riftPos.y - 28, `DIMENSIONAL RIFT [LOOP ${this.loopCount + 1}]`, {
+        fontFamily: 'IBM Plex Mono, monospace',
+        fontSize: '10px',
+        fontStyle: 'bold',
+        color: '#c084fc',
+        stroke: '#090b0c',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setDepth(11);
+
+    this.arenaGroup?.addMultiple([extractLight, extractSprite, extractLabel, riftLight, riftSprite, riftLabel]);
+
+    this.campaignPortalChoice = {
+      active: true,
+      extractX: extractPos.x,
+      extractY: extractPos.y,
+      riftX: riftPos.x,
+      riftY: riftPos.y,
+    };
+
+    const keyLabel = formatKeyCodeLabel(this.saveSys.getData().settings.keyBindings.interact);
+    this.showBanner(
+      `CORE DESTROYED — [${keyLabel}] EXTRACT VICTORY OR ENTER LOOP ${this.loopCount + 1}`,
+      4.5,
+    );
+    this.audio.playLoopPortal();
+    this.pushHudSnapshot();
+  }
+
+  private advanceToNextLoop(): void {
+    this.campaignPortalChoice = null;
+    this.loopCount += 1;
+    this.score += 1000 * this.loopCount;
+    const stats = this.getCurrentPlayerStats();
+    this.playerHp = stats.maxHp;
+    this.playerShield = Math.max(this.playerShield, stats.maxShield);
+    this.pendingMutations += 1;
+
+    const unlockRes = this.saveSys.recordLoopReached(this.loopCount, this.characterId);
+    if (unlockRes.unlockedWeapon) {
+      if (!this.newlyUnlockedHiddenWeapons.includes(unlockRes.unlockedWeapon)) {
+        this.newlyUnlockedHiddenWeapons.push(unlockRes.unlockedWeapon);
+      }
+    }
+    if (unlockRes.unlockedAbility) {
+      if (!this.newlyUnlockedLoopAbilities.includes(unlockRes.unlockedAbility)) {
+        this.newlyUnlockedLoopAbilities.push(unlockRes.unlockedAbility);
+      }
+    }
+
+    const univ = getLoopUniverse(this.loopCount);
+    this.clearActiveEntities();
+    const seed = Math.floor(Math.random() * 1_000_000) + this.loopCount * 4099;
+    this.buildArena('dustlands', seed);
+    this.playerSprite.setPosition(this.playerX, this.playerY);
+    this.cameras.main.centerOn(this.playerX, this.playerY);
+    this.invulnTimer = Math.max(this.invulnTimer, 1.8);
+
+    // Drop the newly unlocked hidden weapon as an immediate prize in the Loop spawn!
+    if (unlockRes.unlockedWeapon) {
+      this.spawnPickup('weapon', this.playerX + 34, this.playerY - 10, 1, unlockRes.unlockedWeapon, 'legendary');
+    } else if (univ) {
+      this.spawnSpecialWeaponDrop(this.playerX + 34, this.playerY - 10);
+    }
+
+    this.audio.playLoopPortal();
+    this.startWave(1);
+    if (univ) {
+      this.showBanner(`LOOP ${this.loopCount}: ${univ.name} — ${univ.anomalyName}`, 4.2);
+    }
+    this.pushHudSnapshot();
+  }
+
+  private fireTemporarySpecialWeapon(
+    weapon: WeaponInstance,
+    pStats: ReturnType<typeof computePlayerStats>,
+  ): void {
+    if (!weapon.specialWeaponId || this.playerDowned) return;
+    const id = weapon.specialWeaponId;
+    const def = SPECIAL_WEAPONS[id];
+    const level = this.saveSys.getData().specialWeapons[id]?.level ?? 1;
+    const specStats = computeSpecialWeaponStats(id, level);
+
+    if (def.usesHeat && this.specialWeaponOverheated) {
+      this.spawnFloatingText(this.playerX, this.playerY - 24, 'OVERHEATED — COOLING!', '#ef4444');
+      this.fireCooldown = 0.25;
+      return;
+    }
+
+    const remaining = weapon.finiteCharges ?? 0;
+    if (remaining <= 0) return;
+
+    weapon.finiteCharges = remaining - 1;
+    weapon.magAmmo = weapon.finiteCharges;
+    this.fireCooldown = specStats.cooldown / pStats.fireRateMultiplier;
+    this.specialAnimTimer = 0.28;
+    this.shootAnimTimer = 0.12;
+    this.audio.playSpecialWeapon(id);
+
+    const specAttach = SPECIAL_WEAPON_ATTACH_SPECS[id];
+    const animFrameOffset = this.playerSprite.anims.currentFrame?.index ?? 0;
+    const weaponXform = computeWeaponTransform({
+      playerX: this.playerX,
+      playerY: this.playerY,
+      aimAngle: this.playerAimAngle,
+      characterId: this.characterId,
+      variantId: this.variantId,
+      weaponId: weapon.defId,
+      animState: 'shoot',
+      animFrameOffset,
+      shootProgress: 0,
+      reloadProgress: 0,
+      scaleMult: this.mutantFormTimer > 0 ? 1.24 : 1,
+      recoilScale: 1,
+      customOrigin: { x: specAttach.gripOriginX, y: specAttach.gripOriginY },
+      customSpec: specAttach,
+    });
+    this.muzzleFlashSprite
+      .setPosition(weaponXform.muzzleX, weaponXform.muzzleY)
+      .setRotation(this.playerAimAngle)
+      .setTint(specAttach.muzzleColor)
+      .setScale(specAttach.muzzleScale)
+      .setDepth(weaponXform.depth + 1)
+      .setVisible(true);
+    this.muzzleFlashSprite.play('anim_muzzle_flash');
+    this.muzzleLight
+      .setPosition(weaponXform.muzzleX, weaponXform.muzzleY)
+      .setTint(specAttach.muzzleColor)
+      .setAlpha(0.82)
+      .setVisible(true);
+    this.muzzleFlashTimer = 0.075;
+
+    const dmgScale = pStats.damageMultiplier * pStats.specialPowerMultiplier;
+    const baseDmg = Math.round(specStats.damage * dmgScale);
+
+    if (id === 'thunder_hammer') {
+      const cleaveRadius = Math.round(135 * specStats.radiusScale);
+      const aim = this.playerAimAngle;
+      const arcGfx = this.add.graphics().setDepth(9);
+      arcGfx.lineStyle(6, 0x38bdf8, 0.95);
+      arcGfx.beginPath();
+      arcGfx.arc(this.playerX, this.playerY, cleaveRadius * 0.72, aim - 1.05, aim + 1.05);
+      arcGfx.strokePath();
+      arcGfx.lineStyle(2, 0xe0f2fe, 0.95);
+      arcGfx.strokeCircle(this.playerX, this.playerY, cleaveRadius);
+      this.tweens.add({
+        targets: arcGfx,
+        alpha: 0,
+        duration: 240,
+        onComplete: () => arcGfx.destroy(),
+      });
+
+      this.dealAreaDamage(
+        this.playerX,
+        this.playerY,
+        cleaveRadius,
+        baseDmg,
+        0x38bdf8,
+        true,
+        'electric',
+        [
+          { statusId: 'electricity', duration: 4.5, tickDamage: 7 },
+          { statusId: 'shock', duration: 2.5, intensity: 65 },
+        ],
+      );
+      this.reflectEnemyProjectilesNear(this.playerX, this.playerY, cleaveRadius * 0.85, 0x38bdf8);
+      const firstHit = this.enemies.find(
+        (e) =>
+          e.active &&
+          e.koTimer <= 0 &&
+          Math.hypot(e.x - this.playerX, e.y - this.playerY) <= cleaveRadius + 40,
+      );
+      if (firstHit) {
+        this.triggerChainLightning(firstHit, Math.round(baseDmg * 0.62), 5);
+      }
+      this.addTrauma(0.45);
+      this.spawnFloatingText(this.playerX, this.playerY - 26, 'THUNDERCLAP!', '#38bdf8');
+    } else if (id === 'leopard_fire_crossbow') {
+      const angle = this.playerAimAngle;
+      const mx = weaponXform.muzzleX;
+      const my = weaponXform.muzzleY;
+      this.spawnProjectile({
+        fromPlayer: true,
+        x: mx,
+        y: my,
+        vx: Math.cos(angle) * 1120,
+        vy: Math.sin(angle) * 1120,
+        damage: Math.round(baseDmg * 1.25),
+        damageType: 'fire',
+        statusProcs: [{ statusId: 'burning', duration: 4.5, tickDamage: 9 }],
+        isCrit: true,
+        knockback: 240,
+        rangeLeft: 760,
+        piercingLeft: 2,
+        explosiveRadius: Math.round(92 * specStats.radiusScale),
+        blastRatio: 0.4,
+        isToxic: false,
+        isFlame: false,
+        leaveFireZone: true,
+        texture: 'proj_fire_bolt',
+        angle,
+      });
+      this.addTrauma(0.24);
+      this.spawnFloatingText(this.playerX, this.playerY - 26, "PREDATOR'S INFERNO!", '#f97316');
+    } else if (id === 'void_reaper') {
+      const cleaveR = Math.round(128 * specStats.radiusScale);
+      const vx = this.playerX + Math.cos(this.playerAimAngle) * 115;
+      const vy = this.playerY + Math.sin(this.playerAimAngle) * 115;
+      const safePos = this.resolveCircleObstacles(vx, vy, 16);
+      this.dealAreaDamage(
+        this.playerX,
+        this.playerY,
+        cleaveR,
+        Math.round(baseDmg * 0.85),
+        0xc084fc,
+        true,
+        'energy',
+        [{ statusId: 'marked', duration: 4.5, intensity: 25 }],
+      );
+      this.reflectEnemyProjectilesNear(this.playerX, this.playerY, cleaveR, 0xc084fc);
+      const gfx = this.add.graphics().setDepth(5);
+      this.voidVortices.push({
+        x: safePos.x,
+        y: safePos.y,
+        radius: Math.round(165 * specStats.radiusScale),
+        life: 3.6,
+        tickTimer: 0.15,
+        damage: Math.round(baseDmg * 0.34),
+        absorbedKills: 0,
+        gfx,
+      });
+      this.addTrauma(0.38);
+      this.spawnFloatingText(this.playerX, this.playerY - 26, 'BLACK HOLE!', '#c084fc');
+    } else if (id === 'frostbite_cannon') {
+      const blastR = Math.round(215 * specStats.radiusScale);
+      const aim = this.playerAimAngle;
+      const coneGfx = this.add.graphics().setDepth(8);
+      coneGfx.fillStyle(0x22d3ee, 0.28);
+      coneGfx.slice(this.playerX, this.playerY, blastR, aim - 0.65, aim + 0.65, false);
+      coneGfx.fillPath();
+      coneGfx.lineStyle(3, 0xe0f2fe, 0.9);
+      coneGfx.strokeCircle(this.playerX, this.playerY, blastR * 0.65);
+      this.tweens.add({
+        targets: coneGfx,
+        alpha: 0,
+        duration: 280,
+        onComplete: () => coneGfx.destroy(),
+      });
+
+      for (const e of this.enemies) {
+        if (!e.active || e.koTimer > 0) continue;
+        const dx = e.x - this.playerX;
+        const dy = e.y - this.playerY;
+        const dist = Math.hypot(dx, dy);
+        if (dist > blastR + e.radius) continue;
+        const angDiff = Math.abs(Phaser.Math.Angle.Wrap(Math.atan2(dy, dx) - aim));
+        if (dist < 72 || angDiff <= 0.72) {
+          const eEnt = this.combatEngine.getEntity(`enemy_${e.uid}`);
+          const alreadyFrozen = Boolean(eEnt?.isFrozen || (e.slowKind === 'cryo' && e.slowTimer > 0));
+          const hitDmg = alreadyFrozen ? Math.round(baseDmg * 1.95) : baseDmg;
+          this.damageEnemy(e, hitDmg, alreadyFrozen, (dx / Math.max(1, dist)) * 180, (dy / Math.max(1, dist)) * 180, true, 'cryo', {
+            damageType: 'cryogenic',
+            statusProcs: [
+              { statusId: 'freezing', duration: 4.5, intensity: 85 },
+              { statusId: 'fractured', duration: 4.0 },
+            ],
+          });
+          if (alreadyFrozen) {
+            this.spawnFloatingText(e.x, e.y - e.radius - 12, 'SHATTER!', '#bae6fd');
+            this.spawnParticleBurst(e.x, e.y, 10, 0xbae6fd, 170);
+          }
+        }
+      }
+      if (this.boss.active && Math.hypot(this.boss.x - this.playerX, this.boss.y - this.playerY) <= blastR + this.boss.radius) {
+        this.damageBoss(baseDmg, false, {
+          damageType: 'cryogenic',
+          statusProcs: [{ statusId: 'freezing', duration: 4.0, intensity: 70 }],
+        });
+      }
+      this.addTrauma(0.32);
+      this.spawnFloatingText(this.playerX, this.playerY - 26, 'ABSOLUTE ZERO!', '#22d3ee');
+    } else if (id === 'apocalypse') {
+      this.specialWeaponHeat = Math.min(100, this.specialWeaponHeat + 55);
+      if (this.specialWeaponHeat >= 100) {
+        this.specialWeaponOverheated = true;
+      }
+
+      const candidates = this.enemies
+        .filter((e) => e.active && e.koTimer <= 0)
+        .sort(
+          (a, b) =>
+            Math.hypot(a.x - this.playerX, a.y - this.playerY) -
+            Math.hypot(b.x - this.playerX, b.y - this.playerY),
+        )
+        .slice(0, 5);
+
+      const targetsCount = Math.max(3, candidates.length + (this.boss.active ? 1 : 0));
+      const lockGfx = this.add.graphics().setDepth(9);
+      lockGfx.lineStyle(2, 0xef4444, 0.95);
+      for (const c of candidates) {
+        lockGfx.strokeCircle(c.x, c.y, c.radius + 8);
+      }
+      if (this.boss.active) {
+        lockGfx.strokeCircle(this.boss.x, this.boss.y, this.boss.radius + 10);
+      }
+      this.tweens.add({
+        targets: lockGfx,
+        alpha: 0,
+        duration: 380,
+        onComplete: () => lockGfx.destroy(),
+      });
+
+      const missileTotal = Math.min(6, targetsCount);
+      for (let i = 0; i < missileTotal; i++) {
+        const angle = this.playerAimAngle + (i - (missileTotal - 1) / 2) * 0.28;
+        const targetEnemy = candidates[i % Math.max(1, candidates.length)] ?? null;
+        const targetBoss = this.boss.active && (!targetEnemy || i === missileTotal - 1);
+        const sprite = this.add
+          .image(weaponXform.muzzleX, weaponXform.muzzleY, 'proj_omega_rocket')
+          .setDepth(8)
+          .setRotation(angle);
+        this.apocalypseMissiles.push({
+          x: weaponXform.muzzleX,
+          y: weaponXform.muzzleY,
+          vx: Math.cos(angle) * 340,
+          vy: Math.sin(angle) * 340,
+          life: 2.2,
+          damage: Math.round(baseDmg * 0.85),
+          targetEnemyUid: targetBoss ? null : targetEnemy?.uid ?? null,
+          targetBoss,
+          sprite,
+        });
+      }
+      this.addTrauma(0.55);
+      this.spawnFloatingText(this.playerX, this.playerY - 26, 'EXTINCTION PROTOCOL!', '#ef4444');
+    }
+
+    // Once finite charges run out, discard prototype and switch back to surviving armory weapon!
+    if ((weapon.finiteCharges ?? 0) <= 0) {
+      this.dealAreaDamage(
+        this.playerX,
+        this.playerY,
+        96,
+        36,
+        Number(def.accentColor.replace('#', '0x')),
+        true,
+        'energy',
+      );
+      this.spawnFloatingText(this.playerX, this.playerY - 38, 'PROTOTYPE DEPLETED!', '#f59e0b');
+      if (this.activeSlot === 1) {
+        this.weaponSlots[1] = null;
+        this.activeSlot = 0;
+      } else if (this.weaponSlots[1]) {
+        this.weaponSlots[0] = this.weaponSlots[1];
+        this.weaponSlots[1] = null;
+        this.activeSlot = 0;
+      } else {
+        const fallback = this.getWeaponStats('pistol');
+        this.weaponSlots[0] = {
+          defId: 'pistol',
+          rarity: 'common',
+          magAmmo: fallback.magSize,
+          reserveAmmo: fallback.reserveMax,
+          reloading: false,
+          reloadProgress: 0,
+        };
+        this.activeSlot = 0;
+      }
+      this.applyWeaponSpriteVisual(this.weaponSlots[this.activeSlot]!);
+    }
+
+    this.pushHudSnapshot();
+  }
+
+  private updateSpecialWeaponEffects(dt: number): void {
+    // 1. Incendiary ground fire zones (Leopard Crossbow & Apocalypse)
+    for (let i = this.specialFireZones.length - 1; i >= 0; i--) {
+      const fz = this.specialFireZones[i];
+      fz.life -= dt;
+      fz.tickTimer -= dt;
+      fz.gfx.setAlpha(Math.min(0.45, Math.max(0.08, fz.life * 0.14)));
+      if (fz.tickTimer <= 0) {
+        fz.tickTimer = 0.4;
+        for (const e of this.enemies) {
+          if (!e.active || e.koTimer > 0) continue;
+          if (Math.hypot(e.x - fz.x, e.y - fz.y) <= fz.radius + e.radius) {
+            this.damageEnemy(e, fz.damage, false, 0, 0, false, 'toxic', {
+              damageType: 'fire',
+              statusProcs: [{ statusId: 'burning', duration: 2.8, tickDamage: 6 }],
+            });
+          }
+        }
+        if (this.boss.active && Math.hypot(this.boss.x - fz.x, this.boss.y - fz.y) <= fz.radius + this.boss.radius) {
+          this.damageBoss(fz.damage, false, {
+            damageType: 'fire',
+            statusProcs: [{ statusId: 'burning', duration: 2.8, tickDamage: 6 }],
+          });
+        }
+      }
+      if (fz.life <= 0) {
+        fz.gfx.destroy();
+        this.specialFireZones.splice(i, 1);
+      }
+    }
+
+    // 2. Void Reaper Black Hole vortices
+    for (let i = this.voidVortices.length - 1; i >= 0; i--) {
+      const v = this.voidVortices[i];
+      v.life -= dt;
+      v.tickTimer -= dt;
+      v.gfx.clear();
+      v.gfx.fillStyle(0x3b0764, 0.34);
+      v.gfx.fillCircle(v.x, v.y, 18 + Math.sin(this.elapsedSeconds * 10) * 4);
+      v.gfx.lineStyle(2, 0xc084fc, 0.85);
+      v.gfx.strokeCircle(v.x, v.y, v.radius * Math.min(1, v.life * 0.45 + 0.35));
+
+      for (const e of this.enemies) {
+        if (!e.active || e.koTimer > 0) continue;
+        const dx = v.x - e.x;
+        const dy = v.y - e.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 6 && dist <= v.radius) {
+          const pull = 195 * dt;
+          e.x += (dx / dist) * pull;
+          e.y += (dy / dist) * pull;
+        }
+      }
+
+      if (v.tickTimer <= 0) {
+        v.tickTimer = 0.36;
+        for (const e of this.enemies) {
+          if (!e.active || e.koTimer > 0) continue;
+          if (Math.hypot(e.x - v.x, e.y - v.y) <= v.radius * 0.72) {
+            const wasAlive = e.hp > 0;
+            this.damageEnemy(e, v.damage, false, 0, 0, false, 'toxic', {
+              damageType: 'energy',
+              statusProcs: [{ statusId: 'marked', duration: 2.5, intensity: 18 }],
+            });
+            if (wasAlive && e.hp <= 0) {
+              v.absorbedKills += 1;
+              const stats = this.getCurrentPlayerStats();
+              this.playerHp = Math.min(stats.maxHp, this.playerHp + 6);
+              this.playerShield = Math.min(Math.max(stats.maxShield, 30), this.playerShield + 5);
+              this.score += 25;
+            }
+          }
+        }
+        if (this.boss.active && Math.hypot(this.boss.x - v.x, this.boss.y - v.y) <= v.radius) {
+          this.damageBoss(v.damage, false, { damageType: 'energy' });
+        }
+      }
+
+      if (v.life <= 0) {
+        this.dealAreaDamage(
+          v.x,
+          v.y,
+          v.radius * 0.75,
+          Math.round(v.damage * (1.8 + v.absorbedKills * 0.35)),
+          0xc084fc,
+          true,
+          'energy',
+        );
+        v.gfx.destroy();
+        this.voidVortices.splice(i, 1);
+      }
+    }
+
+    // 3. Apocalypse Lock-on Homing Missiles
+    for (let i = this.apocalypseMissiles.length - 1; i >= 0; i--) {
+      const m = this.apocalypseMissiles[i];
+      m.life -= dt;
+
+      let tx: number | null = null;
+      let ty: number | null = null;
+      if (m.targetBoss && this.boss.active) {
+        tx = this.boss.x;
+        ty = this.boss.y;
+      } else if (m.targetEnemyUid !== null) {
+        const target = this.enemies.find((e) => e.active && e.koTimer <= 0 && e.uid === m.targetEnemyUid);
+        if (target) {
+          tx = target.x;
+          ty = target.y;
+        }
+      }
+      if (tx === null || ty === null) {
+        const nearest = this.findNearestHostile(m.x, m.y, 460);
+        if (nearest) {
+          tx = nearest.x;
+          ty = nearest.y;
+        }
+      }
+      if (tx !== null && ty !== null) {
+        const desiredAng = Math.atan2(ty - m.y, tx - m.x);
+        const curAng = Math.atan2(m.vy, m.vx);
+        const diff = Phaser.Math.Angle.Wrap(desiredAng - curAng);
+        const nextAng = curAng + Math.sign(diff) * Math.min(Math.abs(diff), 6.2 * dt);
+        const spd = Math.min(540, Math.hypot(m.vx, m.vy) + 220 * dt);
+        m.vx = Math.cos(nextAng) * spd;
+        m.vy = Math.sin(nextAng) * spd;
+        m.sprite.setRotation(nextAng);
+      }
+
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      m.sprite.setPosition(m.x, m.y);
+      if (Math.random() < 0.65) {
+        this.spawnTrailParticle(m.x, m.y, Math.atan2(m.vy, m.vx), 'fx_trail_smoke', 0xf97316);
+      }
+
+      const hitHostile =
+        (this.boss.active && Math.hypot(m.x - this.boss.x, m.y - this.boss.y) <= this.boss.radius + 14) ||
+        this.enemies.some(
+          (e) => e.active && e.koTimer <= 0 && Math.hypot(m.x - e.x, m.y - e.y) <= e.radius + 12,
+        );
+
+      if (hitHostile || m.life <= 0 || this.pointHitsWall(m.x, m.y)) {
+        this.detonateExplosion(m.x, m.y, 118, m.damage, false, 'explosive', [
+          { statusId: 'burning', duration: 3.5, tickDamage: 7 },
+        ]);
+        this.spawnSpecialFireZone(m.x, m.y, 52, Math.round(m.damage * 0.2), 3.2);
+        m.sprite.destroy();
+        this.apocalypseMissiles.splice(i, 1);
+      }
+    }
+  }
+
   private pushHudSnapshot(): void {
     const stats = this.getCurrentPlayerStats();
     const char = CHARACTERS[this.characterId];
@@ -5939,27 +7569,56 @@ export class GameScene extends Phaser.Scene {
 
     const toSnap = (w: WeaponInstance | null) => {
       if (!w) return null;
+      if (w.isTemporarySpecial && w.specialWeaponId) {
+        const sDef = SPECIAL_WEAPONS[w.specialWeaponId];
+        return {
+          id: w.defId,
+          name: sDef.name,
+          role: sDef.shortTag,
+          rarity: w.rarity,
+          magAmmo: w.finiteCharges ?? 0,
+          magSize: w.maxFiniteCharges ?? 1,
+          reserveAmmo: 0,
+          reloading: false,
+          reloadProgress: 0,
+          ammoType: 'energy' as const,
+          upgradeLevel: this.saveSys.getData().specialWeapons[w.specialWeaponId]?.level ?? 1,
+          attachments: {},
+          isTemporarySpecial: true,
+          specialWeaponId: w.specialWeaponId,
+          finiteCharges: w.finiteCharges,
+          maxFiniteCharges: w.maxFiniteCharges,
+          specialAccentColor: sDef.accentColor,
+        };
+      }
       const def = WEAPONS[w.defId];
+      const prog = this.saveSys.getWeaponProgress(w.defId);
+      const mod = this.getWeaponStats(w.defId);
       return {
         id: w.defId,
         name: def.name,
         role: def.role,
         rarity: w.rarity,
         magAmmo: w.magAmmo,
-        magSize: def.magSize,
+        magSize: mod.magSize,
         reserveAmmo: w.reserveAmmo,
         reloading: w.reloading,
         reloadProgress: w.reloadProgress,
         ammoType: def.ammoType,
+        upgradeLevel: prog.level,
+        attachments: prog.attachments,
       };
     };
 
+    const loopUniv = getLoopUniverse(this.loopCount);
     const activeEnemies = this.enemies.filter((e) => e.active && e.koTimer <= 0).length;
     const bossSnap = this.boss.active
       ? {
           id: this.boss.defId,
-          name: BOSSES[this.boss.defId].name,
-          subtitle: BOSSES[this.boss.defId].subtitle,
+          name: getLoopBossTitle(this.boss.defId, BOSSES[this.boss.defId].name, this.loopCount),
+          subtitle: loopUniv
+            ? `${BOSSES[this.boss.defId].subtitle} · ${loopUniv.name}`
+            : BOSSES[this.boss.defId].subtitle,
           hp: Math.max(0, Math.round(this.boss.hp)),
           maxHp: this.boss.maxHp,
           phase: this.boss.phase,
@@ -6018,6 +7677,9 @@ export class GameScene extends Phaser.Scene {
       level: this.level,
       pendingMutations: this.pendingMutations,
       wave: this.wave,
+      loopCount: this.loopCount,
+      loopUniverseName: loopUniv?.name ?? null,
+      loopAnomalyName: loopUniv?.anomalyName ?? null,
       regionId: this.regionId,
       regionName: ARENA_THEMES[this.regionId].name,
       activeSecretArena: secretArenaDef
@@ -6046,6 +7708,9 @@ export class GameScene extends Phaser.Scene {
       dashMaxCooldown: (this.characterId === 'vex' ? 1.15 : 1.7) * stats.cooldownMultiplier,
       activeSlot: this.activeSlot,
       weapons: [toSnap(w0)!, toSnap(w1)],
+      comboCount: this.comboCount,
+      overdriveActive: this.comboCount >= 8,
+      nearbyPrompt: this.nearbyPrompt,
       mutations: { ...this.mutations },
       boss: bossSnap,
       bannerText: this.coopWaitingMutation ? 'WAITING FOR SQUAD EVOLUTIONS...' : this.bannerText,
@@ -6746,6 +8411,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     const stats = this.getCurrentPlayerStats();
+    const autoPickupWeapons = this.saveSys.getData().settings.autoPickupWeapons;
     for (const pk of this.pickups) {
       if (!pk.active) continue;
       const dist = Math.hypot(this.playerX - pk.x, this.playerY - pk.y);
@@ -6754,6 +8420,7 @@ export class GameScene extends Phaser.Scene {
       pk.shadow.setPosition(pk.x, pk.y + 8);
       pk.glow.setPosition(pk.x, pk.y + bob);
       if (pk.label) pk.label.setPosition(pk.x, pk.y - 18 + bob);
+      if (pk.kind === 'weapon' && !autoPickupWeapons) continue;
       if (dist <= Math.min(34, stats.magnetRadius * 0.35) && !this.playerDowned && this.mpClient) {
         this.mpClient.send({ type: 'pickup:collect', payload: { pickupId: pk.uid } });
         this.audio.playPickup();

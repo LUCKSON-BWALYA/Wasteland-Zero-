@@ -686,8 +686,9 @@ export function calculateProjectileDamage(
   critChance: number,
   critMultiplier: number,
   rngRoll: number = Math.random(),
+  baseDamageOverride?: number,
 ): { damage: number; isCrit: boolean } {
-  const base = WEAPONS[weaponId].damage * RARITY_MULTIPLIERS[rarity].damage;
+  const base = (baseDamageOverride ?? WEAPONS[weaponId].damage) * RARITY_MULTIPLIERS[rarity].damage;
   const isCrit = critChance > 0 && rngRoll < critChance;
   const total = Math.round(base * damageMultiplier * (isCrit ? critMultiplier : 1));
   return { damage: Math.max(1, total), isCrit };

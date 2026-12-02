@@ -6,17 +6,54 @@ import {
   getDefaultVariantId,
   getVariantById,
 } from '../data/characters';
+import {
+  DEFAULT_UNLOCKED_ATTACHMENTS,
+  ATTACHMENTS,
+  isAttachmentCompatibleWithWeapon,
+  validateAttachmentConfiguration,
+} from '../data/attachments';
+import {
+  SPECIAL_WEAPON_ORDER,
+  SPECIAL_WEAPONS,
+  evaluateSpecialWeaponChallenge,
+  getSpecialWeaponUpgradeCost,
+} from '../data/specialWeapons';
+import {
+  MAX_WEAPON_LEVEL,
+  canAffordCost,
+  createDefaultWeaponProgress,
+  getWeaponLevelUpgradeCost,
+  getWeaponStatAvailableCap,
+  getWeaponStatUpgradeCost,
+} from '../data/weaponProgression';
 import { WEAPONS } from '../data/weapons';
+import {
+  DEFAULT_KEY_BINDINGS,
+  getLoopUnlockedWeaponForTransition,
+  KEY_BIND_ORDER,
+  MOBILE_CONTROL_META,
+} from '../data/loopProgression';
 import type {
   CharacterId,
   ControlSettings,
+  EquippedAttachmentsMap,
   GameMode,
+  KeyBindingsConfig,
+  MobileControlOffsets,
   PermanentUpgradeId,
   RunSummary,
   SaveData,
   SecretArenaId,
   SecretLocationId,
+  SpecialWeaponChallengeProgress,
+  SpecialWeaponId,
+  SpecialWeaponSaveEntry,
+  WeaponAttachmentId,
+  WeaponAttachmentSlot,
   WeaponId,
+  WeaponMaterials,
+  WeaponProgressState,
+  WeaponUpgradeStatKey,
 } from '../types';
 
 const STORAGE_KEY = 'wasteland_zero_save_v1';
@@ -138,9 +175,12 @@ export function getDefaultControlSettings(): ControlSettings {
   return {
     controlMode: 'auto',
     autoFire: false,
+    autoPickupWeapons: false,
     joystickSensitivity: 1.0,
     showTouchControls: 'auto',
     mobileLayout: 'standard',
+    mobileButtonScale: 1.0,
+    mobileButtonOffsets: {},
     controlOpacity: 0.78,
     hudScale: 1.0,
     hudVisibility: 'full',
@@ -148,6 +188,7 @@ export function getDefaultControlSettings(): ControlSettings {
     showCombatStats: true,
     swapSticks: false,
     hapticsEnabled: true,
+    keyBindings: { ...DEFAULT_KEY_BINDINGS },
     musicVolume: 0.45,
     sfxVolume: 0.75,
     muted: false,
@@ -157,6 +198,39 @@ export function getDefaultControlSettings(): ControlSettings {
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
   return Math.max(min, Math.min(max, value));
+}
+
+function normalizeKeyBindings(
+  raw: Partial<KeyBindingsConfig> | undefined,
+  base: KeyBindingsConfig,
+): KeyBindingsConfig {
+  const out: KeyBindingsConfig = { ...DEFAULT_KEY_BINDINGS, ...base };
+  if (!raw || typeof raw !== 'object') return out;
+  for (const action of KEY_BIND_ORDER) {
+    const val = raw[action];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      out[action] = val.trim();
+    }
+  }
+  return out;
+}
+
+function normalizeMobileOffsets(
+  raw: MobileControlOffsets | undefined,
+  base: MobileControlOffsets,
+): MobileControlOffsets {
+  const source = raw ?? base ?? {};
+  const out: MobileControlOffsets = {};
+  for (const meta of MOBILE_CONTROL_META) {
+    const pt = source[meta.id];
+    if (pt && typeof pt === 'object') {
+      out[meta.id] = {
+        x: Math.round(clampNumber(pt.x, -260, 260, 0)),
+        y: Math.round(clampNumber(pt.y, -220, 220, 0)),
+      };
+    }
+  }
+  return out;
 }
 
 export function normalizeControlSettings(
@@ -190,12 +264,20 @@ export function normalizeControlSettings(
       controlMode === 'desktop' ? 'off' : controlMode === 'mobile' ? 'always' : 'auto';
   }
 
+  const mobileLayout =
+    merged.mobileLayout === 'compact' || merged.mobileLayout === 'custom'
+      ? merged.mobileLayout
+      : 'standard';
+
   return {
     controlMode,
     autoFire: Boolean(merged.autoFire),
+    autoPickupWeapons: Boolean(merged.autoPickupWeapons),
     joystickSensitivity: clampNumber(merged.joystickSensitivity, 0.5, 2.0, 1.0),
     showTouchControls,
-    mobileLayout: merged.mobileLayout === 'compact' ? 'compact' : 'standard',
+    mobileLayout,
+    mobileButtonScale: clampNumber(merged.mobileButtonScale, 0.75, 1.35, 1.0),
+    mobileButtonOffsets: normalizeMobileOffsets(raw?.mobileButtonOffsets, base.mobileButtonOffsets),
     controlOpacity: clampNumber(merged.controlOpacity, 0.35, 1.0, 0.78),
     hudScale: clampNumber(merged.hudScale, 0.75, 1.25, 1.0),
     hudVisibility:
@@ -206,20 +288,49 @@ export function normalizeControlSettings(
     showCombatStats: merged.showCombatStats !== false,
     swapSticks: Boolean(merged.swapSticks),
     hapticsEnabled: merged.hapticsEnabled !== false,
+    keyBindings: normalizeKeyBindings(raw?.keyBindings, base.keyBindings),
     musicVolume: clampNumber(merged.musicVolume, 0, 1, 0.45),
     sfxVolume: clampNumber(merged.sfxVolume, 0, 1, 0.75),
     muted: Boolean(merged.muted),
   };
 }
 
+export function createDefaultSpecialWeaponsMap(): Partial<
+  Record<SpecialWeaponId, SpecialWeaponSaveEntry>
+> {
+  const out: Partial<Record<SpecialWeaponId, SpecialWeaponSaveEntry>> = {};
+  for (const id of SPECIAL_WEAPON_ORDER) {
+    out[id] = { state: 'unknown', level: 1, fragments: 0 };
+  }
+  return out;
+}
+
 export function createDefaultSaveData(): SaveData {
   return {
-    version: 2,
+    version: 3,
     scrap: 0,
+    materials: {
+      weaponParts: 4,
+      advancedComponents: 0,
+      energyCores: 0,
+    },
     selectedCharacter: 'raven',
     selectedMode: 'survival',
     unlockedCharacters: ['raven'],
     unlockedWeapons: ['pistol', 'revolver', 'shotgun', 'assault_rifle', 'smg'],
+    unlockedLoopAbilities: [],
+    unlockedAttachments: [...DEFAULT_UNLOCKED_ATTACHMENTS],
+    weaponProgression: {},
+    equippedSpecialWeapon: null,
+    specialWeapons: createDefaultSpecialWeaponsMap(),
+    specialChallenges: {
+      bossKills: 0,
+      electricKillsOrHits: 0,
+      critKills: 0,
+      voidOrSecretSurvived: 0,
+      cryoShatterHits: 0,
+      highWaveOrReactorCleared: 0,
+    },
     selectedVariants: {
       raven: 'raven_standard',
     },
@@ -249,6 +360,7 @@ export function createDefaultSaveData(): SaveData {
       bossesDefeated: 0,
       highScore: 0,
       bestWave: 0,
+      bestLoop: 0,
       bestSurvivalSeconds: 0,
     },
   };
@@ -271,14 +383,67 @@ export class SaveSystem {
         ...defaults.unlockedVariants,
         ...(Array.isArray(parsed.unlockedVariants) ? parsed.unlockedVariants : []),
       ]);
+      const mergedUnlockedAttachments = new Set<WeaponAttachmentId>([
+        ...defaults.unlockedAttachments,
+        ...(Array.isArray(parsed.unlockedAttachments) ? parsed.unlockedAttachments : []),
+      ]);
+      const mergedSpecialWeapons = createDefaultSpecialWeaponsMap();
+      if (parsed.specialWeapons) {
+        for (const id of SPECIAL_WEAPON_ORDER) {
+          const entry = parsed.specialWeapons[id];
+          if (entry) {
+            mergedSpecialWeapons[id] = {
+              state:
+                entry.state === 'unlocked' || entry.state === 'discovered'
+                  ? entry.state
+                  : 'unknown',
+              level: clampNumber(entry.level, 1, 5, 1),
+              fragments: Math.max(0, Math.floor(entry.fragments ?? 0)),
+            };
+          }
+        }
+      }
+
+      const rawBosses =
+        typeof parsed.stats?.bossesDefeated === 'number' ? parsed.stats.bossesDefeated : 0;
+
       return {
         ...defaults,
         ...parsed,
-        version: 2,
+        version: 3,
         scrap:
           typeof parsed.scrap === 'number' && Number.isFinite(parsed.scrap)
             ? Math.max(0, Math.round(parsed.scrap))
             : defaults.scrap,
+        materials: {
+          weaponParts: Math.max(
+            0,
+            Math.round(parsed.materials?.weaponParts ?? defaults.materials.weaponParts),
+          ),
+          advancedComponents: Math.max(
+            0,
+            Math.round(
+              parsed.materials?.advancedComponents ?? defaults.materials.advancedComponents,
+            ),
+          ),
+          energyCores: Math.max(
+            0,
+            Math.round(parsed.materials?.energyCores ?? defaults.materials.energyCores),
+          ),
+        },
+        unlockedAttachments: Array.from(mergedUnlockedAttachments),
+        weaponProgression: { ...(parsed.weaponProgression ?? {}) },
+        equippedSpecialWeapon:
+          parsed.equippedSpecialWeapon &&
+          mergedSpecialWeapons[parsed.equippedSpecialWeapon]?.state === 'unlocked'
+            ? parsed.equippedSpecialWeapon
+            : null,
+        specialWeapons: mergedSpecialWeapons,
+        specialChallenges: {
+          ...defaults.specialChallenges,
+          ...(parsed.specialChallenges ?? {}),
+          bossKills: Math.max(rawBosses, parsed.specialChallenges?.bossKills ?? 0),
+        },
         permanentUpgrades: {
           ...defaults.permanentUpgrades,
           ...(parsed.permanentUpgrades ?? {}),
@@ -302,6 +467,9 @@ export class SaveSystem {
         unlockedWeapons: Array.isArray(parsed.unlockedWeapons)
           ? Array.from(new Set<WeaponId>(['pistol', ...parsed.unlockedWeapons]))
           : defaults.unlockedWeapons,
+        unlockedLoopAbilities: Array.isArray(parsed.unlockedLoopAbilities)
+          ? Array.from(new Set<CharacterId>(parsed.unlockedLoopAbilities))
+          : defaults.unlockedLoopAbilities,
         discoveredSecretArenas: Array.isArray(parsed.discoveredSecretArenas)
           ? Array.from(new Set<SecretArenaId>(parsed.discoveredSecretArenas))
           : defaults.discoveredSecretArenas,
@@ -480,6 +648,7 @@ export class SaveSystem {
     this.data.stats.bossesDefeated += summary.bossesDefeated;
     this.data.stats.highScore = Math.max(prevBest, summary.score);
     this.data.stats.bestWave = Math.max(this.data.stats.bestWave, summary.wave);
+    this.data.stats.bestLoop = Math.max(this.data.stats.bestLoop, summary.loopCount ?? 0);
     this.data.stats.bestSurvivalSeconds = Math.max(
       this.data.stats.bestSurvivalSeconds,
       Math.round(summary.elapsedSeconds),
@@ -516,9 +685,312 @@ export class SaveSystem {
     };
   }
 
+  getWeaponProgress(weaponId: WeaponId): WeaponProgressState {
+    const existing = this.data.weaponProgression[weaponId];
+    if (existing) return existing;
+    return createDefaultWeaponProgress();
+  }
+
+  private ensureWeaponProgress(weaponId: WeaponId): WeaponProgressState {
+    if (!this.data.weaponProgression[weaponId]) {
+      this.data.weaponProgression[weaponId] = createDefaultWeaponProgress();
+    }
+    return this.data.weaponProgression[weaponId]!;
+  }
+
+  private spendCost(cost: { scrap: number; materials: Partial<WeaponMaterials> }): boolean {
+    if (!canAffordCost(this.data.scrap, this.data.materials, cost)) return false;
+    this.data.scrap -= cost.scrap;
+    this.data.materials.weaponParts -= cost.materials.weaponParts ?? 0;
+    this.data.materials.advancedComponents -= cost.materials.advancedComponents ?? 0;
+    this.data.materials.energyCores -= cost.materials.energyCores ?? 0;
+    return true;
+  }
+
+  addMaterials(delta: Partial<WeaponMaterials>): SaveData {
+    this.data.materials.weaponParts = Math.max(
+      0,
+      this.data.materials.weaponParts + Math.round(delta.weaponParts ?? 0),
+    );
+    this.data.materials.advancedComponents = Math.max(
+      0,
+      this.data.materials.advancedComponents + Math.round(delta.advancedComponents ?? 0),
+    );
+    this.data.materials.energyCores = Math.max(
+      0,
+      this.data.materials.energyCores + Math.round(delta.energyCores ?? 0),
+    );
+    this.save();
+    return this.data;
+  }
+
+  upgradeWeaponLevel(weaponId: WeaponId): { ok: boolean; data: SaveData; reason?: string } {
+    if (!this.data.unlockedWeapons.includes(weaponId)) {
+      return { ok: false, data: this.data, reason: 'Weapon not unlocked' };
+    }
+    const prog = this.ensureWeaponProgress(weaponId);
+    if (prog.level >= MAX_WEAPON_LEVEL) {
+      return { ok: false, data: this.data, reason: 'Max weapon level reached' };
+    }
+    const cost = getWeaponLevelUpgradeCost(weaponId, prog.level);
+    if (!cost || !this.spendCost(cost)) {
+      return { ok: false, data: this.data, reason: 'Insufficient Scrap or Materials' };
+    }
+    prog.level += 1;
+    this.save();
+    return { ok: true, data: this.data };
+  }
+
+  upgradeWeaponStat(
+    weaponId: WeaponId,
+    stat: WeaponUpgradeStatKey,
+  ): { ok: boolean; data: SaveData; reason?: string } {
+    if (!this.data.unlockedWeapons.includes(weaponId)) {
+      return { ok: false, data: this.data, reason: 'Weapon not unlocked' };
+    }
+    const prog = this.ensureWeaponProgress(weaponId);
+    const currentRank = prog.statRanks[stat] ?? 0;
+    const cap = getWeaponStatAvailableCap(weaponId, prog.level, stat);
+    if (currentRank >= cap) {
+      return {
+        ok: false,
+        data: this.data,
+        reason:
+          prog.level < MAX_WEAPON_LEVEL
+            ? `Upgrade weapon to Level ${prog.level + 1} to unlock next rank`
+            : 'Category cap reached',
+      };
+    }
+    const cost = getWeaponStatUpgradeCost(weaponId, stat, currentRank);
+    if (!cost || !this.spendCost(cost)) {
+      return { ok: false, data: this.data, reason: 'Insufficient Scrap or Materials' };
+    }
+    prog.statRanks[stat] = currentRank + 1;
+    this.save();
+    return { ok: true, data: this.data };
+  }
+
+  unlockAttachment(attId: WeaponAttachmentId): { ok: boolean; data: SaveData; reason?: string } {
+    if (this.data.unlockedAttachments.includes(attId)) {
+      return { ok: true, data: this.data };
+    }
+    const def = ATTACHMENTS[attId];
+    if (!def) return { ok: false, data: this.data, reason: 'Unknown attachment' };
+    if (!this.spendCost(def.unlockCost)) {
+      return { ok: false, data: this.data, reason: 'Insufficient Scrap or Materials' };
+    }
+    this.data.unlockedAttachments.push(attId);
+    this.save();
+    return { ok: true, data: this.data };
+  }
+
+  equipAttachment(
+    weaponId: WeaponId,
+    slot: WeaponAttachmentSlot,
+    attId: WeaponAttachmentId | null,
+  ): { ok: boolean; data: SaveData; reason?: string } {
+    const prog = this.ensureWeaponProgress(weaponId);
+    if (attId === null) {
+      delete prog.attachments[slot];
+      prog.activeBuildId = null;
+      this.save();
+      return { ok: true, data: this.data };
+    }
+
+    if (!this.data.unlockedAttachments.includes(attId)) {
+      return { ok: false, data: this.data, reason: 'Craft attachment first' };
+    }
+    const def = ATTACHMENTS[attId];
+    if (!def || def.slot !== slot) {
+      return { ok: false, data: this.data, reason: 'Invalid attachment slot' };
+    }
+    const compat = isAttachmentCompatibleWithWeapon(attId, weaponId);
+    if (!compat.compatible) {
+      return { ok: false, data: this.data, reason: compat.reason };
+    }
+
+    const nextMap: EquippedAttachmentsMap = { ...prog.attachments, [slot]: attId };
+    const validation = validateAttachmentConfiguration(weaponId, nextMap);
+    if (!validation.valid) {
+      return { ok: false, data: this.data, reason: validation.errors[0] };
+    }
+
+    prog.attachments = nextMap;
+    prog.activeBuildId = null;
+    this.save();
+    return { ok: true, data: this.data };
+  }
+
+  saveWeaponBuild(
+    weaponId: WeaponId,
+    name: string,
+  ): { ok: boolean; data: SaveData; buildId?: string } {
+    const prog = this.ensureWeaponProgress(weaponId);
+    const trimmed = name.trim().slice(0, 24) || `Build ${prog.savedBuilds.length + 1}`;
+    const buildId = `bld_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    if (prog.savedBuilds.length >= 4) {
+      prog.savedBuilds.shift();
+    }
+    prog.savedBuilds.push({
+      id: buildId,
+      name: trimmed,
+      attachments: { ...prog.attachments },
+      createdAt: Date.now(),
+    });
+    prog.activeBuildId = buildId;
+    this.save();
+    return { ok: true, data: this.data, buildId };
+  }
+
+  renameWeaponBuild(weaponId: WeaponId, buildId: string, nextName: string): SaveData {
+    const prog = this.ensureWeaponProgress(weaponId);
+    const found = prog.savedBuilds.find((b) => b.id === buildId);
+    if (found) {
+      const clean = nextName.trim().slice(0, 24);
+      if (clean) found.name = clean;
+      this.save();
+    }
+    return this.data;
+  }
+
+  applyWeaponBuild(weaponId: WeaponId, buildId: string): { ok: boolean; data: SaveData } {
+    const prog = this.ensureWeaponProgress(weaponId);
+    const found = prog.savedBuilds.find((b) => b.id === buildId);
+    if (!found) return { ok: false, data: this.data };
+    const valid = validateAttachmentConfiguration(weaponId, found.attachments);
+    if (!valid.valid) return { ok: false, data: this.data };
+    prog.attachments = { ...found.attachments };
+    prog.activeBuildId = buildId;
+    this.save();
+    return { ok: true, data: this.data };
+  }
+
+  deleteWeaponBuild(weaponId: WeaponId, buildId: string): SaveData {
+    const prog = this.ensureWeaponProgress(weaponId);
+    prog.savedBuilds = prog.savedBuilds.filter((b) => b.id !== buildId);
+    if (prog.activeBuildId === buildId) prog.activeBuildId = null;
+    this.save();
+    return this.data;
+  }
+
+  restoreDefaultWeaponConfig(weaponId: WeaponId): SaveData {
+    const prog = this.ensureWeaponProgress(weaponId);
+    prog.attachments = {};
+    prog.activeBuildId = null;
+    this.save();
+    return this.data;
+  }
+
+  discoverSpecialWeapon(id: SpecialWeaponId): boolean {
+    const cur = this.data.specialWeapons[id] ?? { state: 'unknown', level: 1, fragments: 0 };
+    if (cur.state !== 'unknown') return false;
+    cur.state = 'discovered';
+    this.data.specialWeapons[id] = cur;
+    this.save();
+    return true;
+  }
+
+  grantSpecialFragment(id: SpecialWeaponId, amount = 1): { newlyDiscovered: boolean; count: number } {
+    const cur = this.data.specialWeapons[id] ?? { state: 'unknown', level: 1, fragments: 0 };
+    const newlyDiscovered = cur.state === 'unknown';
+    if (newlyDiscovered) {
+      cur.state = 'discovered';
+    }
+    cur.fragments += Math.max(1, Math.floor(amount));
+    this.data.specialWeapons[id] = cur;
+    this.save();
+    return { newlyDiscovered, count: cur.fragments };
+  }
+
+  advanceSpecialChallenges(
+    delta: Partial<SpecialWeaponChallengeProgress>,
+  ): SaveData {
+    const sc = this.data.specialChallenges;
+    if (delta.bossKills) sc.bossKills += delta.bossKills;
+    if (delta.electricKillsOrHits) sc.electricKillsOrHits += delta.electricKillsOrHits;
+    if (delta.critKills) sc.critKills += delta.critKills;
+    if (delta.voidOrSecretSurvived) sc.voidOrSecretSurvived = Math.max(sc.voidOrSecretSurvived, delta.voidOrSecretSurvived);
+    if (delta.cryoShatterHits) sc.cryoShatterHits += delta.cryoShatterHits;
+    if (delta.highWaveOrReactorCleared) sc.highWaveOrReactorCleared = Math.max(sc.highWaveOrReactorCleared, delta.highWaveOrReactorCleared);
+    this.save();
+    return this.data;
+  }
+
+  unlockSpecialWeapon(id: SpecialWeaponId): { ok: boolean; data: SaveData; reason?: string } {
+    const def = SPECIAL_WEAPONS[id];
+    const entry = this.data.specialWeapons[id] ?? { state: 'unknown', level: 1, fragments: 0 };
+    if (entry.state === 'unlocked') {
+      this.data.equippedSpecialWeapon = id;
+      this.save();
+      return { ok: true, data: this.data };
+    }
+    const evalRes = evaluateSpecialWeaponChallenge(id, entry, this.data.specialChallenges);
+    if (!evalRes.canUnlock) {
+      return {
+        ok: false,
+        data: this.data,
+        reason: !evalRes.challengeMet
+          ? 'Complete acquisition challenge first'
+          : `Need ${def.fragmentsRequired} fragments`,
+      };
+    }
+    if (!this.spendCost(def.craftCost)) {
+      return { ok: false, data: this.data, reason: 'Insufficient Scrap or Materials' };
+    }
+    entry.state = 'unlocked';
+    entry.fragments = Math.max(0, entry.fragments - def.fragmentsRequired);
+    entry.level = Math.max(1, entry.level);
+    this.data.specialWeapons[id] = entry;
+    this.data.equippedSpecialWeapon = id;
+    this.save();
+    return { ok: true, data: this.data };
+  }
+
+  equipSpecialWeapon(id: SpecialWeaponId | null): { ok: boolean; data: SaveData } {
+    if (id === null) {
+      this.data.equippedSpecialWeapon = null;
+      this.save();
+      return { ok: true, data: this.data };
+    }
+    const entry = this.data.specialWeapons[id];
+    if (!entry || entry.state !== 'unlocked') {
+      return { ok: false, data: this.data };
+    }
+    this.data.equippedSpecialWeapon = id;
+    this.save();
+    return { ok: true, data: this.data };
+  }
+
+  upgradeSpecialWeapon(id: SpecialWeaponId): { ok: boolean; data: SaveData; reason?: string } {
+    const entry = this.data.specialWeapons[id];
+    if (!entry || entry.state !== 'unlocked') {
+      return { ok: false, data: this.data, reason: 'Special weapon locked' };
+    }
+    const cost = getSpecialWeaponUpgradeCost(entry.level);
+    if (!cost) {
+      return { ok: false, data: this.data, reason: 'Max level reached' };
+    }
+    if (entry.fragments < cost.fragments) {
+      return { ok: false, data: this.data, reason: `Need ${cost.fragments} Fragments` };
+    }
+    if (!this.spendCost({ scrap: cost.scrap, materials: cost.materials })) {
+      return { ok: false, data: this.data, reason: 'Insufficient Scrap or Materials' };
+    }
+    entry.fragments -= cost.fragments;
+    entry.level += 1;
+    this.save();
+    return { ok: true, data: this.data };
+  }
+
   recordSecretArenaDiscovered(id: SecretArenaId): boolean {
     if (this.data.discoveredSecretArenas.includes(id)) return false;
     this.data.discoveredSecretArenas.push(id);
+    if (id === 'void_chamber' || id === 'blacksite') {
+      this.discoverSpecialWeapon('void_reaper');
+    }
+    if (id === 'sunken_reactor') {
+      this.discoverSpecialWeapon('frostbite_cannon');
+    }
     this.save();
     return true;
   }
@@ -527,6 +999,10 @@ export class SaveSystem {
     if (!this.data.discoveredSecretArenas.includes(id)) {
       this.data.discoveredSecretArenas.push(id);
     }
+    this.data.specialChallenges.voidOrSecretSurvived = Math.max(
+      1,
+      this.data.specialChallenges.voidOrSecretSurvived,
+    );
     if (this.data.clearedSecretArenas.includes(id)) {
       this.save();
       return false;
@@ -555,6 +1031,28 @@ export class SaveSystem {
     this.data.discoveredSecretLocations.push(id);
     this.save();
     return true;
+  }
+
+  recordLoopReached(
+    loopCount: number,
+    characterId: CharacterId,
+  ): { unlockedWeapon: WeaponId | null; unlockedAbility: CharacterId | null } {
+    this.data.stats.bestLoop = Math.max(this.data.stats.bestLoop, loopCount);
+    let unlockedWeapon: WeaponId | null = null;
+    for (let l = 1; l <= loopCount; l++) {
+      const candidate = getLoopUnlockedWeaponForTransition(l);
+      if (candidate && !this.data.unlockedWeapons.includes(candidate)) {
+        this.data.unlockedWeapons.push(candidate);
+        unlockedWeapon = candidate;
+      }
+    }
+    let unlockedAbility: CharacterId | null = null;
+    if (loopCount >= 1 && !this.data.unlockedLoopAbilities.includes(characterId)) {
+      this.data.unlockedLoopAbilities.push(characterId);
+      unlockedAbility = characterId;
+    }
+    this.save();
+    return { unlockedWeapon, unlockedAbility };
   }
 
   resetProgress(): SaveData {

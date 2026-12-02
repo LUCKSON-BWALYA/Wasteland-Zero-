@@ -196,6 +196,79 @@ export const WEAPON_ATTACH_SPECS: Record<WeaponId, WeaponAttachSpec> = {
     muzzleColor: 0xc084fc,
     muzzleScale: 1.35,
   },
+  chrono_carbine: {
+    gripOriginX: 0.3,
+    gripOriginY: 0.62,
+    barrelLengthPx: 31,
+    barrelOffsetY: -2,
+    recoilKickPx: 3.2,
+    recoilClimbRad: 0.07,
+    muzzleColor: 0x38bdf8,
+    muzzleScale: 1.25,
+  },
+  singularity_lance: {
+    gripOriginX: 0.24,
+    gripOriginY: 0.62,
+    barrelLengthPx: 38,
+    barrelOffsetY: -2,
+    recoilKickPx: 7.2,
+    recoilClimbRad: 0.16,
+    muzzleColor: 0xe879f9,
+    muzzleScale: 1.65,
+  },
+};
+
+export const SPECIAL_WEAPON_ATTACH_SPECS: Record<import('../types').SpecialWeaponId, WeaponAttachSpec> = {
+  thunder_hammer: {
+    gripOriginX: 0.22,
+    gripOriginY: 0.56,
+    barrelLengthPx: 34,
+    barrelOffsetY: -1,
+    recoilKickPx: 6,
+    recoilClimbRad: 0.28,
+    muzzleColor: 0x38bdf8,
+    muzzleScale: 1.6,
+  },
+  leopard_fire_crossbow: {
+    gripOriginX: 0.28,
+    gripOriginY: 0.56,
+    barrelLengthPx: 32,
+    barrelOffsetY: -1,
+    recoilKickPx: 4.5,
+    recoilClimbRad: 0.12,
+    muzzleColor: 0xf97316,
+    muzzleScale: 1.4,
+  },
+  void_reaper: {
+    gripOriginX: 0.24,
+    gripOriginY: 0.58,
+    barrelLengthPx: 34,
+    barrelOffsetY: -2,
+    recoilKickPx: 5.5,
+    recoilClimbRad: 0.26,
+    muzzleColor: 0xc084fc,
+    muzzleScale: 1.55,
+  },
+  frostbite_cannon: {
+    gripOriginX: 0.28,
+    gripOriginY: 0.58,
+    barrelLengthPx: 33,
+    barrelOffsetY: -2,
+    recoilKickPx: 5,
+    recoilClimbRad: 0.12,
+    muzzleColor: 0x22d3ee,
+    muzzleScale: 1.5,
+  },
+  apocalypse: {
+    gripOriginX: 0.26,
+    gripOriginY: 0.58,
+    barrelLengthPx: 36,
+    barrelOffsetY: -2,
+    recoilKickPx: 7.5,
+    recoilClimbRad: 0.2,
+    muzzleColor: 0xef4444,
+    muzzleScale: 1.7,
+  },
 };
 
 export function resolveArchetypeForVisual(
@@ -258,6 +331,10 @@ export interface WeaponTransformInput {
   shootProgress?: number; // 0..1 remaining shoot flash ratio
   reloadProgress?: number; // 0..1 reload progress
   scaleMult?: number;
+  recoilScale?: number; // 1.0 default; stability/attachments reduce kick & climb
+  barrelExtendPx?: number; // extra muzzle length from barrel attachments
+  customOrigin?: { x: number; y: number };
+  customSpec?: WeaponAttachSpec;
 }
 
 export interface WeaponTransformOutput {
@@ -276,8 +353,9 @@ export interface WeaponTransformOutput {
 export function computeWeaponTransform(input: WeaponTransformInput): WeaponTransformOutput {
   const archetype = resolveArchetypeForVisual(input.characterId, input.variantId);
   const hand = ARCHETYPE_HAND_ANCHORS[archetype];
-  const spec = WEAPON_ATTACH_SPECS[input.weaponId];
+  const spec = input.customSpec ?? WEAPON_ATTACH_SPECS[input.weaponId];
   const scale = input.scaleMult ?? 1;
+  const recoilScale = input.recoilScale ?? 1;
 
   const cosA = Math.cos(input.aimAngle);
   const sinA = Math.sin(input.aimAngle);
@@ -310,13 +388,13 @@ export function computeWeaponTransform(input: WeaponTransformInput): WeaponTrans
 
   let rotation = input.aimAngle;
 
-  // Recoil kick & muzzle climb when firing
+  // Recoil kick & muzzle climb when firing (scaled by weapon stability & attachments)
   const shootRatio = Math.max(0, Math.min(1, input.shootProgress ?? 0));
   if (shootRatio > 0) {
-    const kick = spec.recoilKickPx * shootRatio * scale;
+    const kick = spec.recoilKickPx * shootRatio * scale * recoilScale;
     wx -= cosA * kick;
     wy -= sinA * kick;
-    rotation += (facingLeft ? 1 : -1) * spec.recoilClimbRad * shootRatio;
+    rotation += (facingLeft ? 1 : -1) * spec.recoilClimbRad * shootRatio * recoilScale;
   }
 
   // Reload tilt & magazine-seat motion
@@ -334,7 +412,7 @@ export function computeWeaponTransform(input: WeaponTransformInput): WeaponTrans
   // Compute exact world muzzle tip from rotated sprite around grip pivot
   const cosR = Math.cos(rotation);
   const sinR = Math.sin(rotation);
-  const barrelLen = spec.barrelLengthPx * scale;
+  const barrelLen = (spec.barrelLengthPx + (input.barrelExtendPx ?? 0)) * scale;
   const barrelOffY = (facingLeft ? -spec.barrelOffsetY : spec.barrelOffsetY) * scale;
 
   const muzzleX = wx + barrelLen * cosR - barrelOffY * sinR;
@@ -346,8 +424,8 @@ export function computeWeaponTransform(input: WeaponTransformInput): WeaponTrans
     rotation,
     flipY: facingLeft,
     depth,
-    originX: spec.gripOriginX,
-    originY: spec.gripOriginY,
+    originX: input.customOrigin?.x ?? spec.gripOriginX,
+    originY: input.customOrigin?.y ?? spec.gripOriginY,
     muzzleX,
     muzzleY,
     scale,

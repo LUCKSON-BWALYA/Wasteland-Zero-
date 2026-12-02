@@ -1,9 +1,13 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { formatKeyCodeLabel } from '../game/data/loopProgression';
 import { MUTATIONS } from '../game/data/mutations';
 import { RARITY_MULTIPLIERS } from '../game/data/weapons';
 import { renderCharacterPortraitDataUrl } from '../game/rendering/CharacterSprites';
 import { renderMutationArtworkDataUrl } from '../game/rendering/MutationSprites';
-import { renderWeaponPortraitDataUrl } from '../game/rendering/WeaponSprites';
+import {
+  renderCustomizedWeaponPortraitDataUrl,
+  renderSpecialWeaponPortraitDataUrl,
+} from '../game/rendering/WeaponSprites';
 import type { ControlSettings, HUDStateSnapshot, MutationId } from '../game/types';
 
 interface HUDProps {
@@ -16,13 +20,6 @@ interface HUDProps {
   onSwitchWeapon: () => void;
 }
 
-function formatTime(totalSeconds: number): string {
-  const s = Math.max(0, Math.floor(totalSeconds));
-  const mins = Math.floor(s / 60);
-  const secs = s % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
 export function HUD({
   hud,
   settings,
@@ -33,6 +30,23 @@ export function HUD({
   onSwitchWeapon,
 }: HUDProps) {
   const ghostHpRef = useRef<number>(hud.hp);
+  const [showSecretBanner, setShowSecretBanner] = useState(false);
+  const prevSecretArenaId = useRef<string | null>(null);
+
+  useEffect(() => {
+    const currentSecretId = hud.activeSecretArena?.id ?? null;
+    if (currentSecretId && currentSecretId !== prevSecretArenaId.current) {
+      setShowSecretBanner(true);
+      const timer = window.setTimeout(() => {
+        setShowSecretBanner(false);
+      }, 4500);
+      prevSecretArenaId.current = currentSecretId;
+      return () => window.clearTimeout(timer);
+    } else if (!currentSecretId) {
+      prevSecretArenaId.current = null;
+      setShowSecretBanner(false);
+    }
+  }, [hud.activeSecretArena?.id]);
 
   useEffect(() => {
     if (hud.hp < ghostHpRef.current) {
@@ -56,10 +70,32 @@ export function HUD({
   const w0 = hud.weapons[0];
   const w1 = hud.weapons[1];
   const activeWeapon = hud.activeSlot === 0 ? w0 : w1 ?? w0;
-  const activeWeaponIcon = useMemo(
-    () => renderWeaponPortraitDataUrl(activeWeapon.id, 2),
-    [activeWeapon.id],
+  const activeWeaponAttachSig = useMemo(
+    () => JSON.stringify(activeWeapon.attachments ?? {}),
+    [activeWeapon.attachments],
   );
+  const activeWeaponIcon = useMemo(() => {
+    if (activeWeapon.isTemporarySpecial && activeWeapon.specialWeaponId) {
+      return renderSpecialWeaponPortraitDataUrl(activeWeapon.specialWeaponId, 2);
+    }
+    return renderCustomizedWeaponPortraitDataUrl(
+      activeWeapon.id,
+      activeWeapon.attachments,
+      activeWeapon.upgradeLevel ?? 1,
+      2,
+    );
+  }, [
+    activeWeapon.id,
+    activeWeapon.isTemporarySpecial,
+    activeWeapon.specialWeaponId,
+    activeWeaponAttachSig,
+    activeWeapon.upgradeLevel,
+  ]);
+  const activeWeaponAttachCount = Object.values(activeWeapon.attachments ?? {}).filter(Boolean).length;
+  const dashKeyLabel = formatKeyCodeLabel(settings.keyBindings.dash);
+  const reloadKeyLabel = formatKeyCodeLabel(settings.keyBindings.reload);
+  const switchKeyLabel = formatKeyCodeLabel(settings.keyBindings.switchWeapon);
+  const pauseKeyLabel = formatKeyCodeLabel(settings.keyBindings.pause);
   const activeMutations = useMemo(
     () =>
       (Object.entries(hud.mutations) as Array<[MutationId, number]>).filter(
@@ -363,7 +399,24 @@ export function HUD({
             </div>
           )}
 
-          {hud.bannerText && (
+          {showSecretBanner && hud.activeSecretArena && (
+            <div
+              data-testid="secret-arena-entry-banner"
+              className="bg-[rgba(10,14,16,0.92)] border border-[#38bdf8]/70 px-4 py-2 rounded-md text-center shadow-[0_6px_20px_rgba(0,0,0,0.65)] space-y-0.5 animate-pulse"
+            >
+              <div
+                className="font-display text-sm sm:text-base font-extrabold tracking-wider"
+                style={{ color: hud.activeSecretArena.accentColor }}
+              >
+                {hud.activeSecretArena.name}
+              </div>
+              <div className="font-mono-num text-[11px] text-[#7dd3fc]">
+                {hud.secretClueText || hud.activeSecretArena.challengeTitle}
+              </div>
+            </div>
+          )}
+
+          {hud.bannerText && !showSecretBanner && (
             <div className="bg-[rgba(10,14,16,0.84)] border border-[#f59e0b]/45 px-3 py-0.5 rounded-md text-center">
               <span className="font-display text-xs sm:text-sm font-bold tracking-wider text-[#fef08a] whitespace-nowrap">
                 {hud.bannerText}
@@ -371,7 +424,7 @@ export function HUD({
             </div>
           )}
 
-          {hud.secretClueText && (
+          {hud.secretClueText && !showSecretBanner && !hud.activeSecretArena && (
             <div
               data-testid="hud-secret-clue"
               className="bg-[rgba(8,22,29,0.88)] border border-[#38bdf8]/55 px-2.5 py-0.5 rounded-md text-center"
@@ -383,7 +436,7 @@ export function HUD({
           )}
         </div>
 
-        {/* TOP-RIGHT: Wave, Kills, Scrap (+ Compact Weapon & Ammo on Mobile) + Utility Icons */}
+        {/* TOP-RIGHT: Compact Weapon & Ammo on Mobile + Utility Icons (Points, wave, scrap hidden until death) */}
         <div
           style={{
             transform: `scale(${hudScale})`,
@@ -392,51 +445,6 @@ export function HUD({
           className="flex items-start gap-1.5"
         >
           <div className="bg-[rgba(10,14,16,0.74)] border border-white/12 rounded-md px-2.5 py-1.5 text-right shadow-[0_4px_14px_rgba(0,0,0,0.42)]">
-            {/* Wave + Scrap + Kills Line */}
-            <div className="flex items-center justify-end gap-2 text-[10px] font-mono-num">
-              <span
-                className="font-semibold"
-                style={
-                  hud.activeSecretArena
-                    ? { color: hud.activeSecretArena.accentColor }
-                    : { color: '#f59e0b' }
-                }
-              >
-                {hud.activeSecretArena ? hud.activeSecretArena.name : `W${hud.wave}`}
-              </span>
-              {showCombatStats && (
-                <>
-                  <span className="text-white/20" aria-hidden="true">·</span>
-                  <span className="text-[#cbd5e1]">{hud.kills} KILLS</span>
-                </>
-              )}
-              <span className="text-white/20" aria-hidden="true">·</span>
-              <span className="text-[#fbbf24] font-semibold">{hud.scrapEarned} SCRAP</span>
-              {!isTouchVisible && showCombatStats && (
-                <>
-                  <span className="hidden md:inline text-white/20" aria-hidden="true">·</span>
-                  <span className="hidden md:inline text-[#9ca8a3]">
-                    {formatTime(hud.elapsedSeconds)}
-                  </span>
-                </>
-              )}
-            </div>
-
-            {/* Desktop Score Line (compact) */}
-            {!isTouchVisible && showCombatStats && (
-              <div className="flex items-baseline justify-end gap-2 mt-0.5">
-                <span className="text-[10px] uppercase tracking-wider text-[#9ca8a3]">
-                  {hud.regionName}
-                </span>
-                <span
-                  className="font-mono-num text-sm font-bold text-[#f4f7f5]"
-                  data-testid="hud-score"
-                >
-                  {hud.score}
-                </span>
-              </div>
-            )}
-
             {/* Mobile Top-Right Weapon + Ammo Readout (keeps arena center 100% clear!) */}
             {isTouchVisible && (
               <button
@@ -447,7 +455,7 @@ export function HUD({
                   onSwitchWeapon();
                 }}
                 aria-label="Current weapon and ammunition"
-                className="pointer-events-auto mt-1 pt-1 border-t border-white/10 w-full flex items-center justify-end gap-2 text-right cursor-pointer"
+                className="pointer-events-auto w-full flex items-center justify-end gap-2 text-right cursor-pointer"
               >
                 {activeWeaponIcon && (
                   <img
@@ -461,16 +469,34 @@ export function HUD({
                   <div className="flex items-center justify-end gap-1.5">
                     <span
                       className="w-1.5 h-1.5 rounded-xs shrink-0"
-                      style={{ backgroundColor: RARITY_MULTIPLIERS[activeWeapon.rarity].color }}
+                      style={{
+                        backgroundColor:
+                          activeWeapon.specialAccentColor ??
+                          RARITY_MULTIPLIERS[activeWeapon.rarity].color,
+                      }}
                     />
-                    <span className="font-display text-xs font-bold text-[#f4f7f5] truncate max-w-[88px] sm:max-w-[118px]">
+                    <span className="font-display text-xs font-bold text-[#f4f7f5] truncate max-w-[96px] sm:max-w-[126px]">
                       {activeWeapon.name}
                     </span>
+                    {!activeWeapon.isTemporarySpecial && (activeWeapon.upgradeLevel ?? 1) > 1 && (
+                      <span className="font-mono-num text-[9px] font-bold text-[#76ff3a]">
+                        L{activeWeapon.upgradeLevel}
+                      </span>
+                    )}
                   </div>
-                  <div className="font-mono-num text-[11px] font-bold leading-tight text-[#fef08a]">
-                    {activeWeapon.reloading
-                      ? `RLD ${Math.round(activeWeapon.reloadProgress * 100)}%`
-                      : `${activeWeapon.magAmmo} / ${activeWeapon.reserveAmmo}`}
+                  <div
+                    className="font-mono-num text-[11px] font-bold leading-tight"
+                    style={{
+                      color: activeWeapon.isTemporarySpecial
+                        ? activeWeapon.specialAccentColor ?? '#38bdf8'
+                        : '#fef08a',
+                    }}
+                  >
+                    {activeWeapon.isTemporarySpecial
+                      ? `CHG ${activeWeapon.finiteCharges ?? 0}/${activeWeapon.maxFiniteCharges ?? 1}`
+                      : activeWeapon.reloading
+                        ? `RLD ${Math.round(activeWeapon.reloadProgress * 100)}%`
+                        : `${activeWeapon.magAmmo} / ${activeWeapon.reserveAmmo}`}
                   </div>
                 </div>
               </button>
@@ -556,7 +582,7 @@ export function HUD({
             <button
               type="button"
               tabIndex={-1}
-              aria-label="Pause game (P)"
+              aria-label={`Pause game (${pauseKeyLabel})`}
               onClick={(e) => {
                 e.currentTarget.blur();
                 onPause();
@@ -571,6 +597,31 @@ export function HUD({
           </div>
         </div>
       </div>
+
+      {/* CONTEXTUAL PROXIMITY PROMPT (Ground weapon choice, Shrine, Extraction / Loop Rift) */}
+      {hud.nearbyPrompt && (
+        <div
+          data-testid="hud-nearby-prompt"
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
+            isTouchVisible ? 'bottom-28' : 'bottom-20'
+          }`}
+        >
+          <div
+            className="bg-[rgba(10,14,16,0.88)] border rounded-md px-3 py-1.5 shadow-[0_4px_14px_rgba(0,0,0,0.55)] flex items-center gap-2 text-xs"
+            style={{ borderColor: `${hud.nearbyPrompt.accentColor}88` }}
+          >
+            <span
+              className="font-mono-num font-bold px-1.5 py-0.5 rounded bg-[#090b0c] border border-white/15"
+              style={{ color: hud.nearbyPrompt.accentColor }}
+            >
+              {isTouchVisible ? 'USE' : hud.nearbyPrompt.keyLabel}
+            </span>
+            <span className="font-semibold text-[#f4f7f5] whitespace-nowrap max-w-[72vw] truncate">
+              {hud.nearbyPrompt.label}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* DESKTOP BOTTOM PERIMETER (Completely omitted in Mobile Mode so center & touch corners stay clear) */}
       {!isTouchVisible && (
@@ -594,7 +645,14 @@ export function HUD({
               className="flex items-center gap-2.5 text-left cursor-pointer"
             >
               {activeWeaponIcon && (
-                <div className="w-12 h-6 shrink-0 bg-[rgba(6,8,10,0.85)] border border-white/10 rounded flex items-center justify-center overflow-hidden">
+                <div
+                  className="w-12 h-6 shrink-0 bg-[rgba(6,8,10,0.85)] border rounded flex items-center justify-center overflow-hidden"
+                  style={{
+                    borderColor: activeWeapon.isTemporarySpecial
+                      ? `${activeWeapon.specialAccentColor ?? '#38bdf8'}88`
+                      : 'rgba(255,255,255,0.1)',
+                  }}
+                >
                   <img
                     src={activeWeaponIcon}
                     alt={activeWeapon.name}
@@ -607,27 +665,69 @@ export function HUD({
                 <div className="flex items-center gap-2">
                   <span
                     className="w-2 h-2 rounded-xs shrink-0"
-                    style={{ backgroundColor: RARITY_MULTIPLIERS[activeWeapon.rarity].color }}
+                    style={{
+                      backgroundColor:
+                        activeWeapon.specialAccentColor ??
+                        RARITY_MULTIPLIERS[activeWeapon.rarity].color,
+                    }}
                   />
                   <span className="font-display text-sm font-bold text-[#f4f7f5] whitespace-nowrap">
                     {activeWeapon.name}
                   </span>
+                  {activeWeapon.isTemporarySpecial ? (
+                    <span
+                      className="font-mono-num text-[9px] font-bold px-1 rounded bg-[#0c1a24] border border-white/15"
+                      style={{ color: activeWeapon.specialAccentColor ?? '#38bdf8' }}
+                    >
+                      TEMP
+                    </span>
+                  ) : (
+                    (activeWeapon.upgradeLevel ?? 1) > 1 && (
+                      <span className="font-mono-num text-[10px] font-bold text-[#76ff3a]">
+                        LVL {activeWeapon.upgradeLevel}
+                      </span>
+                    )
+                  )}
+                  {!activeWeapon.isTemporarySpecial && activeWeaponAttachCount > 0 && (
+                    <span
+                      className="font-mono-num text-[10px] text-[#38bdf8]"
+                      title={`${activeWeaponAttachCount} attachments equipped`}
+                    >
+                      +{activeWeaponAttachCount} MOD
+                    </span>
+                  )}
                   {w1 && (
                     <span className="font-mono-num text-[10px] text-[#9ca8a3]">
-                      [{hud.activeSlot + 1}/2 · Scroll]
+                      [{hud.activeSlot + 1}/2 · {switchKeyLabel}]
                     </span>
                   )}
                 </div>
                 <div className="flex items-center gap-2.5 mt-0.5">
-                  <span className="font-mono-num text-sm font-bold text-[#fef08a]">
-                    {activeWeapon.reloading
-                      ? `RELOADING ${Math.round(activeWeapon.reloadProgress * 100)}%`
-                      : `${activeWeapon.magAmmo} / ${activeWeapon.reserveAmmo}`}
-                  </span>
-                  {isFull && (
-                    <span className="text-[10px] font-mono-num text-[#9ca8a3]">
-                      [R] Reload
-                    </span>
+                  {activeWeapon.isTemporarySpecial ? (
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="font-mono-num text-sm font-bold"
+                        style={{ color: activeWeapon.specialAccentColor ?? '#38bdf8' }}
+                      >
+                        {activeWeapon.finiteCharges ?? 0} / {activeWeapon.maxFiniteCharges ?? 1} CHG
+                      </span>
+                      <span className="text-[10px] font-mono-num text-[#9ca8a3]">
+                        FINITE · LMB FIRE
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="font-mono-num text-sm font-bold text-[#fef08a]">
+                        {activeWeapon.reloading
+                          ? `RELOADING ${Math.round(activeWeapon.reloadProgress * 100)}%`
+                          : `${activeWeapon.magAmmo} / ${activeWeapon.reserveAmmo}`}
+                      </span>
+                      {isFull && (
+                        <span className="text-[10px] font-mono-num text-[#9ca8a3]">
+                          [{reloadKeyLabel}] Reload
+                        </span>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -638,7 +738,7 @@ export function HUD({
                 <div className="min-w-[74px]">
                   <div className="flex items-center justify-between text-[10px] uppercase text-[#9ca8a3]">
                     <span>Dash</span>
-                    <span className="font-mono-num text-[#cbd5e1]">[Space]</span>
+                    <span className="font-mono-num text-[#cbd5e1]">[{dashKeyLabel}]</span>
                   </div>
                   <div className="h-1 w-full bg-[#090b0c] rounded-xs overflow-hidden my-1">
                     <div
@@ -651,9 +751,9 @@ export function HUD({
                   </div>
                 </div>
 
-                <div className="min-w-[118px]">
+                <div className="min-w-[114px]">
                   <div className="flex items-center justify-between text-[10px] uppercase text-[#9ca8a3] gap-2">
-                    <span className="truncate max-w-[116px]">{hud.specialName}</span>
+                    <span className="truncate max-w-[110px]">{hud.specialName}</span>
                     <span className="font-mono-num text-[#cbd5e1] shrink-0">[RMB]</span>
                   </div>
                   <div className="h-1 w-full bg-[#090b0c] rounded-xs overflow-hidden my-1">

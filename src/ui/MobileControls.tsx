@@ -1,12 +1,12 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import type { InputManager } from '../game/controls/InputManager';
-import type { ControlSettings, HUDStateSnapshot } from '../game/types';
+import type { ControlSettings, HUDStateSnapshot, MobileControlId } from '../game/types';
 
 interface MobileControlsProps {
   inputMgr: InputManager;
   settings: ControlSettings;
   hud: HUDStateSnapshot;
-  onPause: () => void;
+  onPause?: () => void;
 }
 
 interface StickKnob {
@@ -78,17 +78,30 @@ export function MobileControls({ inputMgr, settings, hud, onPause }: MobileContr
   const stickDiameter = isCompact ? 84 : 94;
   const maxRadius = isCompact ? 32 : 36;
   const aimDiameter = isCompact ? 78 : 86;
-  const hudScale = Math.max(0.8, Math.min(1.15, settings.hudScale ?? 1));
+  const btnScale = Math.max(0.75, Math.min(1.35, settings.mobileButtonScale ?? 1));
+  const offsets = settings.mobileButtonOffsets ?? {};
+
+  const getControlTransform = (id: MobileControlId): CSSProperties => {
+    const off = offsets[id];
+    const x = off?.x ?? 0;
+    const y = off?.y ?? 0;
+    return {
+      transform: `translate(${x}px, ${y}px) scale(${btnScale})`,
+    };
+  };
 
   const activeWeapon = hud.activeSlot === 0 ? hud.weapons[0] : hud.weapons[1] ?? hud.weapons[0];
   const canSwitchWeapon = hud.weapons[1] !== null;
-  const canReload = !activeWeapon.reloading && activeWeapon.reserveAmmo > 0;
+  const canReload =
+    !activeWeapon.isTemporarySpecial && !activeWeapon.reloading && activeWeapon.reserveAmmo > 0;
   const dashReady = hud.dashCooldown <= 0.05;
   const dashProgress =
     hud.dashMaxCooldown > 0 ? 1 - hud.dashCooldown / hud.dashMaxCooldown : 1;
   const specialReady = hud.specialCooldown <= 0.05;
   const specialProgress =
     hud.specialMaxCooldown > 0 ? 1 - hud.specialCooldown / hud.specialMaxCooldown : 1;
+  const hasInteractPrompt = Boolean(hud.nearbyPrompt);
+  const interactAccent = hud.nearbyPrompt?.accentColor ?? '#38bdf8';
 
   const handleStickDown = (
     kind: 'move' | 'aim',
@@ -166,7 +179,7 @@ export function MobileControls({ inputMgr, settings, hud, onPause }: MobileContr
       style={{
         width: stickDiameter,
         height: stickDiameter,
-        transform: `scale(${hudScale})`,
+        ...getControlTransform('moveStick'),
         transformOrigin: settings.swapSticks ? 'bottom right' : 'bottom left',
       }}
       role="application"
@@ -197,11 +210,37 @@ export function MobileControls({ inputMgr, settings, hud, onPause }: MobileContr
 
   const actionGrid = (
     <div className="flex flex-col gap-2 items-end">
-      {/* Top arc: Reload + Weapon Switch */}
+      {/* Top arc: Interact (Pick Up / Use) + Reload + Weapon Switch */}
       <div className="flex items-center gap-2">
         <button
           type="button"
+          data-testid="mobile-interact-btn"
+          aria-label="Pick up or interact"
+          style={{
+            ...getControlTransform('interact'),
+            borderColor: hasInteractPrompt ? `${interactAccent}cc` : undefined,
+            boxShadow: hasInteractPrompt ? `0 0 12px ${interactAccent}44` : undefined,
+          }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            inputMgr.triggerTouchAction('interact');
+          }}
+          className={`relative w-10 h-10 rounded-full bg-[rgba(10,14,16,0.62)] border flex items-center justify-center transition-transform duration-100 active:scale-90 touch-none shadow-[0_2px_10px_rgba(0,0,0,0.45)] ${
+            hasInteractPrompt ? 'text-white opacity-100' : 'border-white/25 text-[#cbd5e1] opacity-90'
+          }`}
+        >
+          <span
+            className="font-mono-num text-[10px] font-bold tracking-wider"
+            style={hasInteractPrompt ? { color: interactAccent } : undefined}
+          >
+            USE
+          </span>
+        </button>
+
+        <button
+          type="button"
           aria-label="Reload weapon"
+          style={getControlTransform('reload')}
           onPointerDown={(e) => {
             e.stopPropagation();
             inputMgr.triggerTouchAction('reload');
@@ -238,6 +277,7 @@ export function MobileControls({ inputMgr, settings, hud, onPause }: MobileContr
         <button
           type="button"
           aria-label="Switch weapon"
+          style={getControlTransform('switch')}
           onPointerDown={(e) => {
             e.stopPropagation();
             inputMgr.triggerTouchAction('switch');
@@ -273,6 +313,7 @@ export function MobileControls({ inputMgr, settings, hud, onPause }: MobileContr
         <button
           type="button"
           aria-label="Dash"
+          style={getControlTransform('dash')}
           onPointerDown={(e) => {
             e.stopPropagation();
             inputMgr.triggerTouchAction('dash');
@@ -303,6 +344,7 @@ export function MobileControls({ inputMgr, settings, hud, onPause }: MobileContr
         <button
           type="button"
           aria-label="Special ability"
+          style={getControlTransform('special')}
           onPointerDown={(e) => {
             e.stopPropagation();
             inputMgr.triggerTouchAction('special');
@@ -338,6 +380,7 @@ export function MobileControls({ inputMgr, settings, hud, onPause }: MobileContr
       <button
         type="button"
         aria-label="Fire weapon"
+        style={getControlTransform('fire')}
         onPointerDown={(e) => {
           e.stopPropagation();
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -381,7 +424,11 @@ export function MobileControls({ inputMgr, settings, hud, onPause }: MobileContr
 
       {/* Compact Aim Virtual Stick */}
       <div
-        style={{ width: aimDiameter, height: aimDiameter }}
+        style={{
+          width: aimDiameter,
+          height: aimDiameter,
+          ...getControlTransform('aimStick'),
+        }}
         role="application"
         aria-label="Aiming virtual joystick"
         onPointerDown={(e) => handleStickDown('aim', e)}
@@ -408,7 +455,6 @@ export function MobileControls({ inputMgr, settings, hud, onPause }: MobileContr
   const rightClusterEl = (
     <div
       style={{
-        transform: `scale(${hudScale})`,
         transformOrigin: settings.swapSticks ? 'bottom left' : 'bottom right',
       }}
       className={`pointer-events-auto flex items-end gap-2.5 touch-none ${
@@ -417,15 +463,6 @@ export function MobileControls({ inputMgr, settings, hud, onPause }: MobileContr
     >
       {actionGrid}
       {aimFireColumn}
-
-      <button
-        type="button"
-        aria-label="Pause"
-        onClick={onPause}
-        className="sr-only"
-      >
-        Pause
-      </button>
     </div>
   );
 

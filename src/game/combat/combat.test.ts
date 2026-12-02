@@ -655,7 +655,7 @@ test('18. Death cleanup clears statuses and prevents duplicate onEntityDied call
 });
 
 test('19. Data integration: weapons, enemies, bosses, 5 new mutations, sprites, and computePlayerStats align', () => {
-  assert.equal(WEAPON_LIST.length, 15);
+  assert.equal(WEAPON_LIST.length, 17);
   for (const w of WEAPON_LIST) {
     assert.ok(w.damageType, `Weapon ${w.id} must define damageType`);
     assert.ok(w.damageType in COMBAT_CONFIG.damageTypes);

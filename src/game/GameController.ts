@@ -60,6 +60,7 @@ export class GameController {
     this.inputMgr.autoFire = settings.autoFire;
     this.inputMgr.sensitivity = settings.joystickSensitivity;
     this.inputMgr.hapticsEnabled = settings.hapticsEnabled;
+    this.inputMgr.setKeyBindings(settings.keyBindings);
     this.audio.applySettings(settings);
   }
 

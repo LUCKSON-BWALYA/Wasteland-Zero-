@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CHARACTERS, getDefaultVariantId, getVariantById } from './game/data/characters';
+import { formatKeyCodeLabel } from './game/data/loopProgression';
 import { GameController } from './game/GameController';
 import type { MultiplayerClientState } from './game/net/MultiplayerClient';
 import { renderCharacterPortraitDataUrl } from './game/rendering/CharacterSprites';
@@ -15,9 +16,14 @@ import type {
   PermanentUpgradeId,
   RunSummary,
   SaveData,
+  SpecialWeaponId,
+  WeaponAttachmentId,
+  WeaponAttachmentSlot,
   WeaponId,
+  WeaponUpgradeStatKey,
 } from './game/types';
 import { normalizeRoomCode } from './shared/multiplayerProtocol';
+import { SpecialWeaponUnlockModal } from './ui/ArmoryWorkbench';
 import { HUD } from './ui/HUD';
 import { MetaModal } from './ui/MetaScreens';
 import { MobileControls } from './ui/MobileControls';
@@ -99,6 +105,8 @@ export default function App() {
   const [mutationChoices, setMutationChoices] = useState<MutationDef[]>([]);
   const [runSummary, setRunSummary] = useState<RunSummary | null>(null);
   const [saveData, setSaveData] = useState<SaveData | null>(null);
+  const [newlyUnlockedSpecialModal, setNewlyUnlockedSpecialModal] =
+    useState<SpecialWeaponId | null>(null);
   const [isTouchEnv, setIsTouchEnv] = useState(false);
   const [mpState, setMpState] = useState<MultiplayerClientState>({
     phase: 'disconnected',
@@ -291,7 +299,8 @@ export default function App() {
           ctrl.applyMutation(picked);
         }
       } else if (screenRef.current === 'paused' && !settingsOpenInPause) {
-        if (e.code === 'Escape' || e.code === 'KeyP') {
+        const pauseCode = ctrl.saveSys.getData().settings.keyBindings.pause;
+        if (e.code === pauseCode || e.code === 'Escape' || e.code === 'KeyP') {
           ctrl.resumeGame();
           setScreen('playing');
         }
@@ -387,6 +396,90 @@ export default function App() {
     if (!controllerRef.current) return;
     controllerRef.current.audio.playUiClick();
     controllerRef.current.saveSys.unlockWeapon(id);
+    refreshSave();
+  };
+
+  const handleUpgradeWeaponLevel = (id: WeaponId) => {
+    if (!controllerRef.current) return;
+    const res = controllerRef.current.saveSys.upgradeWeaponLevel(id);
+    if (res.ok) controllerRef.current.audio.playWeaponUpgrade();
+    refreshSave();
+  };
+
+  const handleUpgradeWeaponStat = (id: WeaponId, stat: WeaponUpgradeStatKey) => {
+    if (!controllerRef.current) return;
+    const res = controllerRef.current.saveSys.upgradeWeaponStat(id, stat);
+    if (res.ok) controllerRef.current.audio.playWeaponUpgrade();
+    refreshSave();
+  };
+
+  const handleUnlockAttachment = (attId: WeaponAttachmentId) => {
+    if (!controllerRef.current) return;
+    const res = controllerRef.current.saveSys.unlockAttachment(attId);
+    if (res.ok) controllerRef.current.audio.playWeaponUpgrade();
+    refreshSave();
+  };
+
+  const handleEquipAttachment = (
+    weaponId: WeaponId,
+    slot: WeaponAttachmentSlot,
+    attId: WeaponAttachmentId | null,
+  ) => {
+    if (!controllerRef.current) return;
+    controllerRef.current.audio.playUiClick();
+    controllerRef.current.saveSys.equipAttachment(weaponId, slot, attId);
+    refreshSave();
+  };
+
+  const handleSaveWeaponBuild = (weaponId: WeaponId, name: string) => {
+    if (!controllerRef.current) return;
+    controllerRef.current.audio.playUiClick();
+    controllerRef.current.saveSys.saveWeaponBuild(weaponId, name);
+    refreshSave();
+  };
+
+  const handleRenameWeaponBuild = (weaponId: WeaponId, buildId: string, name: string) => {
+    if (!controllerRef.current) return;
+    controllerRef.current.audio.playUiClick();
+    controllerRef.current.saveSys.renameWeaponBuild(weaponId, buildId, name);
+    refreshSave();
+  };
+
+  const handleApplyWeaponBuild = (weaponId: WeaponId, buildId: string) => {
+    if (!controllerRef.current) return;
+    controllerRef.current.audio.playUiClick();
+    controllerRef.current.saveSys.applyWeaponBuild(weaponId, buildId);
+    refreshSave();
+  };
+
+  const handleDeleteWeaponBuild = (weaponId: WeaponId, buildId: string) => {
+    if (!controllerRef.current) return;
+    controllerRef.current.audio.playUiClick();
+    controllerRef.current.saveSys.deleteWeaponBuild(weaponId, buildId);
+    refreshSave();
+  };
+
+  const handleRestoreDefaultWeapon = (weaponId: WeaponId) => {
+    if (!controllerRef.current) return;
+    controllerRef.current.audio.playUiClick();
+    controllerRef.current.saveSys.restoreDefaultWeaponConfig(weaponId);
+    refreshSave();
+  };
+
+  const handleUnlockSpecialWeapon = (id: SpecialWeaponId) => {
+    if (!controllerRef.current) return;
+    const res = controllerRef.current.saveSys.unlockSpecialWeapon(id);
+    if (res.ok) {
+      controllerRef.current.audio.playSpecialWeaponUnlock();
+      setNewlyUnlockedSpecialModal(id);
+    }
+    refreshSave();
+  };
+
+  const handleUpgradeSpecialWeapon = (id: SpecialWeaponId) => {
+    if (!controllerRef.current) return;
+    const res = controllerRef.current.saveSys.upgradeSpecialWeapon(id);
+    if (res.ok) controllerRef.current.audio.playWeaponUpgrade();
     refreshSave();
   };
 
@@ -572,11 +665,15 @@ export default function App() {
           </div>
 
           {/* Flat Control Hint Footer */}
-          {!isTouchControlsVisible && (
-            <div className="text-xs text-[#889690] font-mono-num">
-              WASD Move · Mouse Aim · Left Click Fire · Right Click Special · R Reload · 1/2 or Scroll Switch · Space Dash · P Pause
-            </div>
-          )}
+          {!isTouchControlsVisible && (() => {
+            const kb = saveData.settings.keyBindings;
+            const moveLbl = `${formatKeyCodeLabel(kb.moveUp)}${formatKeyCodeLabel(kb.moveLeft)}${formatKeyCodeLabel(kb.moveDown)}${formatKeyCodeLabel(kb.moveRight)}`;
+            return (
+              <div data-testid="title-control-hint" className="text-xs text-[#889690] font-mono-num">
+                {moveLbl} Move · Mouse Aim · LMB Fire · RMB/{formatKeyCodeLabel(kb.special)} Pulse · {formatKeyCodeLabel(kb.interact)} Pick Up/Use · {formatKeyCodeLabel(kb.reload)} Reload · {formatKeyCodeLabel(kb.switchWeapon)}/Scroll Switch · {formatKeyCodeLabel(kb.dash)} Dash · {formatKeyCodeLabel(kb.pause)} Pause
+              </div>
+            );
+          })()}
         </main>
       )}
 
@@ -654,6 +751,17 @@ export default function App() {
           onUnlockVariant={handleUnlockVariant}
           onEvolveCharacter={handleEvolveCharacter}
           onUnlockWeapon={handleUnlockWeapon}
+          onUpgradeWeaponLevel={handleUpgradeWeaponLevel}
+          onUpgradeWeaponStat={handleUpgradeWeaponStat}
+          onUnlockAttachment={handleUnlockAttachment}
+          onEquipAttachment={handleEquipAttachment}
+          onSaveWeaponBuild={handleSaveWeaponBuild}
+          onRenameWeaponBuild={handleRenameWeaponBuild}
+          onApplyWeaponBuild={handleApplyWeaponBuild}
+          onDeleteWeaponBuild={handleDeleteWeaponBuild}
+          onRestoreDefaultWeapon={handleRestoreDefaultWeapon}
+          onUnlockSpecialWeapon={handleUnlockSpecialWeapon}
+          onUpgradeSpecialWeapon={handleUpgradeSpecialWeapon}
           onBuyUpgrade={handleBuyUpgrade}
           onUpdateSettings={handleUpdateSettings}
           onResetControls={handleResetControls}
@@ -673,10 +781,29 @@ export default function App() {
           onUnlockVariant={handleUnlockVariant}
           onEvolveCharacter={handleEvolveCharacter}
           onUnlockWeapon={handleUnlockWeapon}
+          onUpgradeWeaponLevel={handleUpgradeWeaponLevel}
+          onUpgradeWeaponStat={handleUpgradeWeaponStat}
+          onUnlockAttachment={handleUnlockAttachment}
+          onEquipAttachment={handleEquipAttachment}
+          onSaveWeaponBuild={handleSaveWeaponBuild}
+          onRenameWeaponBuild={handleRenameWeaponBuild}
+          onApplyWeaponBuild={handleApplyWeaponBuild}
+          onDeleteWeaponBuild={handleDeleteWeaponBuild}
+          onRestoreDefaultWeapon={handleRestoreDefaultWeapon}
+          onUnlockSpecialWeapon={handleUnlockSpecialWeapon}
+          onUpgradeSpecialWeapon={handleUpgradeSpecialWeapon}
           onBuyUpgrade={handleBuyUpgrade}
           onUpdateSettings={handleUpdateSettings}
           onResetControls={handleResetControls}
           onResetSave={handleResetSave}
+        />
+      )}
+
+      {/* SPECIAL WEAPON UNLOCK CELEBRATION MODAL */}
+      {newlyUnlockedSpecialModal && (
+        <SpecialWeaponUnlockModal
+          specialId={newlyUnlockedSpecialModal}
+          onClose={() => setNewlyUnlockedSpecialModal(null)}
         />
       )}
 

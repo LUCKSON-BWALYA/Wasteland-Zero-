@@ -1,3 +1,6 @@
+import { DEFAULT_KEY_BINDINGS } from '../data/loopProgression';
+import type { KeyBindAction, KeyBindingsConfig } from '../types';
+
 export interface VirtualStickState {
   active: boolean;
   dx: number; // -1..1
@@ -5,7 +8,7 @@ export interface VirtualStickState {
   magnitude: number; // 0..1
 }
 
-export type TouchActionId = 'reload' | 'dash' | 'special' | 'switch' | 'pause';
+export type TouchActionId = 'reload' | 'dash' | 'special' | 'interact' | 'switch' | 'pause';
 
 export class InputManager {
   private keysHeld = new Set<string>();
@@ -27,6 +30,7 @@ export class InputManager {
   public sensitivity = 1.0;
   public autoFire = false;
   public hapticsEnabled = true;
+  public keyBindings: KeyBindingsConfig = { ...DEFAULT_KEY_BINDINGS };
 
   private boundKeyDown: (e: KeyboardEvent) => void;
   private boundKeyUp: (e: KeyboardEvent) => void;
@@ -56,6 +60,10 @@ export class InputManager {
       window.removeEventListener('blur', this.boundBlur);
       document.removeEventListener('visibilitychange', this.boundVisibility);
     }
+  }
+
+  setKeyBindings(bindings: KeyBindingsConfig): void {
+    this.keyBindings = { ...DEFAULT_KEY_BINDINGS, ...bindings };
   }
 
   private onKeyDown(e: KeyboardEvent): void {
@@ -154,6 +162,35 @@ export class InputManager {
     return false;
   }
 
+  private getActionFallbackCodes(action: KeyBindAction): string[] {
+    const primary = this.keyBindings[action];
+    const codes = primary ? [primary] : [];
+    if (action === 'dash' && primary === 'Space') codes.push('ShiftLeft');
+    if (action === 'pause' && primary === 'Escape') codes.push('KeyP');
+    if (action === 'moveUp' && primary === 'KeyW') codes.push('ArrowUp');
+    if (action === 'moveDown' && primary === 'KeyS') codes.push('ArrowDown');
+    if (action === 'moveLeft' && primary === 'KeyA') codes.push('ArrowLeft');
+    if (action === 'moveRight' && primary === 'KeyD') codes.push('ArrowRight');
+    return codes;
+  }
+
+  isActionHeld(action: KeyBindAction): boolean {
+    for (const code of this.getActionFallbackCodes(action)) {
+      if (this.keysHeld.has(code)) return true;
+    }
+    return false;
+  }
+
+  consumeActionPressed(action: KeyBindAction): boolean {
+    for (const code of this.getActionFallbackCodes(action)) {
+      if (this.keysJustPressed.has(code)) {
+        this.keysJustPressed.delete(code);
+        return true;
+      }
+    }
+    return false;
+  }
+
   consumeTouchAction(action: TouchActionId): boolean {
     if (this.pendingTouchActions.has(action)) {
       this.pendingTouchActions.delete(action);
@@ -181,10 +218,10 @@ export class InputManager {
 
     let x = 0;
     let y = 0;
-    if (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft')) x -= 1;
-    if (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight')) x += 1;
-    if (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp')) y -= 1;
-    if (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown')) y += 1;
+    if (this.isActionHeld('moveLeft')) x -= 1;
+    if (this.isActionHeld('moveRight')) x += 1;
+    if (this.isActionHeld('moveUp')) y -= 1;
+    if (this.isActionHeld('moveDown')) y += 1;
     if (x !== 0 && y !== 0) {
       const inv = 1 / Math.SQRT2;
       x *= inv;

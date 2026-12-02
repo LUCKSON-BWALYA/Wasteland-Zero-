@@ -1,15 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { SPECIAL_WEAPON_LIST } from '../data/specialWeapons';
 import { WEAPON_LIST, WEAPONS } from '../data/weapons';
 import {
   computeWeaponTransform,
   resolveArchetypeForVisual,
+  SPECIAL_WEAPON_ATTACH_SPECS,
   WEAPON_ATTACH_SPECS,
 } from './WeaponAttachment';
 import type { CharacterId } from '../types';
 
-test('Phase 1 armory contains all 15 weapons with matching attachment specs', () => {
-  assert.equal(WEAPON_LIST.length, 15);
+test('Armory contains all 17 weapons and 5 special weapons with matching attachment specs', () => {
+  assert.equal(WEAPON_LIST.length, 17);
   for (const w of WEAPON_LIST) {
     assert.ok(WEAPONS[w.id], `Missing weapon definition for ${w.id}`);
     const spec = WEAPON_ATTACH_SPECS[w.id];
@@ -17,6 +19,20 @@ test('Phase 1 armory contains all 15 weapons with matching attachment specs', ()
     assert.ok(spec.barrelLengthPx > 0, `${w.id} barrelLengthPx must be positive`);
     assert.ok(spec.gripOriginX > 0 && spec.gripOriginX < 1);
     assert.ok(spec.gripOriginY > 0 && spec.gripOriginY < 1);
+  }
+  for (const sw of SPECIAL_WEAPON_LIST) {
+    const sSpec = SPECIAL_WEAPON_ATTACH_SPECS[sw.id];
+    assert.ok(sSpec, `Missing SPECIAL_WEAPON_ATTACH_SPECS entry for ${sw.id}`);
+    const tf = computeWeaponTransform({
+      playerX: 100,
+      playerY: 100,
+      aimAngle: 0,
+      characterId: 'raven',
+      weaponId: 'pistol',
+      customSpec: sSpec,
+      animState: 'idle',
+    });
+    assert.ok(tf.muzzleX > tf.x);
   }
 });
 
@@ -98,6 +114,32 @@ test('computeWeaponTransform anchors, flips, layers, recoils, and projects exact
   });
   assert.ok(reloading.rotation > 0.4);
   assert.ok(reloading.y > 202);
+
+  // Recoil scale & barrel extension modifiers affect kickback and muzzle projection
+  const extendedMuzzle = computeWeaponTransform({
+    playerX: 100,
+    playerY: 200,
+    aimAngle: 0,
+    characterId: 'raven',
+    weaponId: 'assault_rifle',
+    animState: 'shoot',
+    shootProgress: 1,
+    recoilScale: 0.4,
+    barrelExtendPx: 8,
+  });
+  const standardMuzzle = computeWeaponTransform({
+    playerX: 100,
+    playerY: 200,
+    aimAngle: 0,
+    characterId: 'raven',
+    weaponId: 'assault_rifle',
+    animState: 'shoot',
+    shootProgress: 1,
+    recoilScale: 1.0,
+    barrelExtendPx: 0,
+  });
+  assert.ok(extendedMuzzle.x > standardMuzzle.x, 'Reduced recoilScale kicks back less');
+  assert.ok(extendedMuzzle.muzzleX > standardMuzzle.muzzleX, 'Extended barrel projects muzzle further');
 });
 
 test('resolveArchetypeForVisual maps all 10 survivors and special variants', () => {

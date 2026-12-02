@@ -1,6 +1,9 @@
 import { useMemo } from 'react';
 import { CHARACTERS, getVariantById } from '../game/data/characters';
+import { LOOP_CHARACTER_ASCENSIONS } from '../game/data/loopProgression';
 import { MUTATIONS } from '../game/data/mutations';
+import { SPECIAL_WEAPONS } from '../game/data/specialWeapons';
+import { WEAPONS } from '../game/data/weapons';
 import { renderMutationArtworkDataUrl } from '../game/rendering/MutationSprites';
 import type { MutationDef, MutationId, RunSummary } from '../game/types';
 
@@ -238,13 +241,23 @@ export function RunEndModal({ summary, onRetry, onExitToTitle }: RunEndModalProp
     >
       <div className="w-full max-w-md bg-[#111517] border border-white/15 rounded-lg p-6">
         <div className="border-b border-white/10 pb-3 mb-4">
-          <h2
-            className={`font-display text-3xl sm:text-4xl font-extrabold ${
-              summary.victory ? 'text-[#76ff3a]' : 'text-[#ef4444]'
-            }`}
-          >
-            {summary.victory ? 'CORE STABILIZED' : 'SIGNAL LOST'}
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2
+              className={`font-display text-3xl sm:text-4xl font-extrabold ${
+                summary.victory ? 'text-[#76ff3a]' : 'text-[#ef4444]'
+              }`}
+            >
+              {summary.victory ? 'CORE STABILIZED' : 'SIGNAL LOST'}
+            </h2>
+            {(summary.loopCount ?? 0) > 0 && (
+              <span
+                data-testid="run-summary-loop-badge"
+                className="font-mono-num text-xs font-bold px-2 py-0.5 rounded bg-[#241333] border border-[#c084fc]/60 text-[#e9d5ff]"
+              >
+                LOOP {summary.loopCount}
+              </span>
+            )}
+          </div>
           <p className="text-sm text-[#9ca8a3] mt-1">
             {displayChar} · {summary.mode.toUpperCase()} · {summary.regionName}
           </p>
@@ -289,9 +302,66 @@ export function RunEndModal({ summary, onRetry, onExitToTitle }: RunEndModalProp
           )}
         </div>
 
+        {summary.materialsEarned &&
+          ((summary.materialsEarned.weaponParts ?? 0) > 0 ||
+            (summary.materialsEarned.advancedComponents ?? 0) > 0 ||
+            (summary.materialsEarned.energyCores ?? 0) > 0) && (
+            <div className="mb-3 bg-[#151b1e] border border-white/10 rounded-md px-3 py-2 flex items-center justify-between text-xs font-mono-num">
+              <span className="text-[#9ca8a3]">Materials Salvaged</span>
+              <span className="text-[#7dd3fc] font-semibold">
+                {[
+                  summary.materialsEarned.weaponParts
+                    ? `+${summary.materialsEarned.weaponParts} Parts`
+                    : null,
+                  summary.materialsEarned.advancedComponents
+                    ? `+${summary.materialsEarned.advancedComponents} Adv`
+                    : null,
+                  summary.materialsEarned.energyCores
+                    ? `+${summary.materialsEarned.energyCores} Cores`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            </div>
+          )}
+
+        {summary.newlyUnlockedHiddenWeapons && summary.newlyUnlockedHiddenWeapons.length > 0 && (
+          <div className="mb-3 bg-[#1d122b] border border-[#c084fc]/55 rounded-md px-3 py-2 text-xs text-[#e9d5ff]">
+            Loop Hidden Weapon Unlocked:{' '}
+            {summary.newlyUnlockedHiddenWeapons
+              .map((id) => WEAPONS[id]?.name ?? id)
+              .join(', ')}
+          </div>
+        )}
+
+        {summary.newlyUnlockedLoopAbilities && summary.newlyUnlockedLoopAbilities.length > 0 && (
+          <div className="mb-3 bg-[#122029] border border-[#38bdf8]/55 rounded-md px-3 py-2 text-xs text-[#bae6fd]">
+            Loop Ascension Unlocked:{' '}
+            {summary.newlyUnlockedLoopAbilities
+              .map((id) => `${CHARACTERS[id]?.name ?? id} — ${LOOP_CHARACTER_ASCENSIONS[id]?.name ?? id}`)
+              .join(', ')}
+          </div>
+        )}
+
+        {summary.newlyDiscoveredSpecials && summary.newlyDiscoveredSpecials.length > 0 && (
+          <div className="mb-3 bg-[#17212b] border border-[#38bdf8]/55 rounded-md px-3 py-2 text-xs text-[#bae6fd]">
+            Prototype Discovered:{' '}
+            {summary.newlyDiscoveredSpecials
+              .map((id) => SPECIAL_WEAPONS[id]?.name ?? id)
+              .join(', ')}
+          </div>
+        )}
+
         {summary.newlyUnlockedVariants && summary.newlyUnlockedVariants.length > 0 && (
-          <div className="mb-4 bg-[#182218] border border-[#76ff3a]/50 rounded-md px-3 py-2 text-xs text-[#bef264]">
+          <div className="mb-3 bg-[#182218] border border-[#76ff3a]/50 rounded-md px-3 py-2 text-xs text-[#bef264]">
             Variant Unlocked: {summary.newlyUnlockedVariants.join(', ')}
+          </div>
+        )}
+
+        {summary.achievementsEarned && summary.achievementsEarned.length > 0 && (
+          <div className="mb-4 bg-[#221a10] border border-[#fbbf24]/50 rounded-md px-3 py-2 text-xs text-[#fde68a]">
+            Milestones: {summary.achievementsEarned.join(' · ')}
           </div>
         )}
 

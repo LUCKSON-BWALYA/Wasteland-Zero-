@@ -1,4 +1,4 @@
-import type { ControlSettings, WeaponId } from '../types';
+import type { ControlSettings, SpecialWeaponId, WeaponId } from '../types';
 
 export class AudioManager {
   private ctx: AudioContext | null = null;
@@ -169,6 +169,14 @@ export class AudioManager {
         this.playTone(480 * jitter, 160, 0.16, 'sine', 0.2);
         this.playTone(240 * jitter, 520, 0.14, 'triangle', 0.12);
         break;
+      case 'chrono_carbine':
+        this.playTone(760 * jitter, 240, 0.08, 'triangle', 0.16);
+        this.playNoise(0.04, 3000, 0.09);
+        break;
+      case 'singularity_lance':
+        this.playTone(880 * jitter, 120, 0.24, 'sawtooth', 0.22);
+        this.playTone(310 * jitter, 640, 0.2, 'sine', 0.14);
+        break;
     }
   }
 
@@ -231,6 +239,67 @@ export class AudioManager {
     this.playTone(392, 392, 0.14, 'triangle', 0.18);
     setTimeout(() => this.playTone(523.25, 523.25, 0.14, 'triangle', 0.18), 110);
     setTimeout(() => this.playTone(659.25, 783.99, 0.26, 'sine', 0.2), 220);
+  }
+
+  playWeaponUpgrade(): void {
+    this.unlock();
+    this.playTone(480, 640, 0.08, 'triangle', 0.16);
+    setTimeout(() => this.playTone(720, 960, 0.12, 'sine', 0.18), 75);
+  }
+
+  playSpecialWeaponUnlock(): void {
+    this.unlock();
+    this.playTone(330, 440, 0.14, 'triangle', 0.2);
+    setTimeout(() => this.playTone(440, 660, 0.16, 'triangle', 0.2), 110);
+    setTimeout(() => this.playTone(660, 990, 0.28, 'sine', 0.24), 220);
+  }
+
+  playPhaseCounter(): void {
+    this.unlock();
+    this.playTone(620, 1180, 0.14, 'sine', 0.22);
+    this.playNoise(0.08, 4400, 0.18);
+  }
+
+  playComboTick(combo: number): void {
+    this.unlock();
+    const freq = Math.min(1100, 420 + combo * 34);
+    this.playTone(freq, freq * 1.18, 0.06, 'triangle', 0.11);
+  }
+
+  playLoopPortal(): void {
+    this.unlock();
+    this.playTone(220, 440, 0.22, 'sine', 0.2);
+    setTimeout(() => this.playTone(330, 660, 0.24, 'triangle', 0.2), 120);
+    setTimeout(() => this.playTone(440, 880, 0.34, 'sine', 0.22), 240);
+  }
+
+  playSpecialWeapon(id: SpecialWeaponId): void {
+    this.unlock();
+    switch (id) {
+      case 'thunder_hammer':
+        this.playTone(150, 48, 0.24, 'square', 0.28);
+        this.playTone(920, 260, 0.18, 'sawtooth', 0.2);
+        this.playNoise(0.22, 3800, 0.24);
+        break;
+      case 'leopard_fire_crossbow':
+        this.playTone(620, 140, 0.16, 'triangle', 0.22);
+        this.playNoise(0.14, 1800, 0.18);
+        break;
+      case 'void_reaper':
+        this.playTone(220, 55, 0.36, 'sine', 0.28);
+        this.playTone(440, 110, 0.32, 'triangle', 0.16);
+        this.playNoise(0.24, 900, 0.16);
+        break;
+      case 'frostbite_cannon':
+        this.playTone(860, 280, 0.22, 'triangle', 0.22);
+        this.playNoise(0.2, 4200, 0.22);
+        break;
+      case 'apocalypse':
+        this.playTone(130, 42, 0.32, 'sawtooth', 0.28);
+        this.playNoise(0.28, 1200, 0.26);
+        setTimeout(() => this.playTone(180, 60, 0.22, 'sawtooth', 0.2), 100);
+        break;
+    }
   }
 
   playReaction(

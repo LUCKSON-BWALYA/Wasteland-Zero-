@@ -40,6 +40,8 @@ export const VALID_WEAPONS: readonly WeaponId[] = [
   'cryo_blaster',
   'energy_cannon',
   'void_splitter',
+  'chrono_carbine',
+  'singularity_lance',
 ];
 
 export type PlayerAnimState =

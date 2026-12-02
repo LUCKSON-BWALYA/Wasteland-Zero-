@@ -1,22 +1,35 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   CHARACTER_LIST,
   EVOLUTION_COSTS,
   getDefaultVariantId,
   getVariantsForCharacter,
 } from '../game/data/characters';
-import { WEAPON_LIST } from '../game/data/weapons';
+import {
+  detectKeyBindConflicts,
+  formatKeyCodeLabel,
+  KEY_BIND_LABELS,
+  KEY_BIND_ORDER,
+  LOOP_CHARACTER_ASCENSIONS,
+  MOBILE_CONTROL_META,
+} from '../game/data/loopProgression';
 import { renderCharacterPortraitDataUrl } from '../game/rendering/CharacterSprites';
-import { renderWeaponPortraitDataUrl } from '../game/rendering/WeaponSprites';
 import { getPermanentUpgradeCost, PERMANENT_UPGRADES } from '../game/systems/SaveSystem';
+import { ArmoryWorkbench } from './ArmoryWorkbench';
 import { CodexDashboard } from './CodexDashboard';
 import type {
   CharacterId,
   ControlSettings,
+  KeyBindAction,
   MenuModal,
+  MobileControlId,
   PermanentUpgradeId,
   SaveData,
+  SpecialWeaponId,
+  WeaponAttachmentId,
+  WeaponAttachmentSlot,
   WeaponId,
+  WeaponUpgradeStatKey,
 } from '../game/types';
 
 interface MetaModalProps {
@@ -29,11 +42,37 @@ interface MetaModalProps {
   onUnlockVariant: (variantId: string) => void;
   onEvolveCharacter: (id: CharacterId) => void;
   onUnlockWeapon: (id: WeaponId) => void;
+  onUpgradeWeaponLevel: (id: WeaponId) => void;
+  onUpgradeWeaponStat: (id: WeaponId, stat: WeaponUpgradeStatKey) => void;
+  onUnlockAttachment: (attId: WeaponAttachmentId) => void;
+  onEquipAttachment: (
+    weaponId: WeaponId,
+    slot: WeaponAttachmentSlot,
+    attId: WeaponAttachmentId | null,
+  ) => void;
+  onSaveWeaponBuild: (weaponId: WeaponId, name: string) => void;
+  onRenameWeaponBuild: (weaponId: WeaponId, buildId: string, name: string) => void;
+  onApplyWeaponBuild: (weaponId: WeaponId, buildId: string) => void;
+  onDeleteWeaponBuild: (weaponId: WeaponId, buildId: string) => void;
+  onRestoreDefaultWeapon: (weaponId: WeaponId) => void;
+  onUnlockSpecialWeapon: (id: SpecialWeaponId) => void;
+  onUpgradeSpecialWeapon: (id: SpecialWeaponId) => void;
   onBuyUpgrade: (id: PermanentUpgradeId) => void;
   onUpdateSettings: (partial: Partial<ControlSettings>) => void;
   onResetControls: () => void;
   onResetSave: () => void;
 }
+
+const MOBILE_PREVIEW_BASE_POS: Record<MobileControlId, { leftPct: number; topPct: number; color: string }> = {
+  moveStick: { leftPct: 16, topPct: 72, color: '#76ff3a' },
+  interact: { leftPct: 58, topPct: 50, color: '#38bdf8' },
+  reload: { leftPct: 68, topPct: 50, color: '#e2e8f0' },
+  switch: { leftPct: 78, topPct: 50, color: '#fef08a' },
+  dash: { leftPct: 66, topPct: 74, color: '#38bdf8' },
+  special: { leftPct: 77, topPct: 74, color: '#76ff3a' },
+  fire: { leftPct: 89, topPct: 48, color: '#ef4444' },
+  aimStick: { leftPct: 89, topPct: 75, color: '#f59e0b' },
+};
 
 export function MetaModal({
   activeModal,
@@ -45,6 +84,17 @@ export function MetaModal({
   onUnlockVariant,
   onEvolveCharacter,
   onUnlockWeapon,
+  onUpgradeWeaponLevel,
+  onUpgradeWeaponStat,
+  onUnlockAttachment,
+  onEquipAttachment,
+  onSaveWeaponBuild,
+  onRenameWeaponBuild,
+  onApplyWeaponBuild,
+  onDeleteWeaponBuild,
+  onRestoreDefaultWeapon,
+  onUnlockSpecialWeapon,
+  onUpgradeSpecialWeapon,
   onBuyUpgrade,
   onUpdateSettings,
   onResetControls,
@@ -53,6 +103,52 @@ export function MetaModal({
   const [confirmReset, setConfirmReset] = useState(false);
   const [inspectChar, setInspectChar] = useState<CharacterId>(saveData.selectedCharacter);
   const [inspectUpgrade, setInspectUpgrade] = useState<PermanentUpgradeId>('hull_plating');
+  const [capturingAction, setCapturingAction] = useState<KeyBindAction | null>(null);
+  const draggingControlRef = useRef<{
+    id: MobileControlId;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!capturingAction || activeModal !== 'settings') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (
+        e.code === 'ShiftLeft' ||
+        e.code === 'ShiftRight' ||
+        e.code === 'ControlLeft' ||
+        e.code === 'ControlRight' ||
+        e.code === 'AltLeft' ||
+        e.code === 'AltRight' ||
+        e.code === 'MetaLeft' ||
+        e.code === 'MetaRight'
+      ) {
+        return;
+      }
+      if (e.code === 'Escape' && capturingAction !== 'pause') {
+        setCapturingAction(null);
+        return;
+      }
+      onUpdateSettings({
+        keyBindings: {
+          ...saveData.settings.keyBindings,
+          [capturingAction]: e.code,
+        },
+      });
+      setCapturingAction(null);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [activeModal, capturingAction, onUpdateSettings, saveData.settings.keyBindings]);
+
+  const keyConflicts = useMemo(
+    () => detectKeyBindConflicts(saveData.settings.keyBindings),
+    [saveData.settings.keyBindings],
+  );
 
   const portraits = useMemo(() => {
     const map: Record<string, string> = {};
@@ -60,14 +156,6 @@ export function MetaModal({
       for (const v of getVariantsForCharacter(c.id)) {
         map[v.id] = renderCharacterPortraitDataUrl(c.id, v.id, 4);
       }
-    }
-    return map;
-  }, []);
-
-  const weaponPortraits = useMemo(() => {
-    const map: Partial<Record<WeaponId, string>> = {};
-    for (const w of WEAPON_LIST) {
-      map[w.id] = renderWeaponPortraitDataUrl(w.id, 3);
     }
     return map;
   }, []);
@@ -88,16 +176,22 @@ export function MetaModal({
       aria-label={titles[activeModal]}
       className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-3 sm:p-6 safe-area-pad"
     >
-      <div className="w-full max-w-5xl max-h-[90vh] bg-[#111517] border border-white/15 rounded-lg flex flex-col overflow-hidden">
+      <div
+        className={`w-full max-h-[90vh] bg-[#111517] border border-white/15 rounded-lg flex flex-col overflow-hidden ${
+          activeModal === 'armory' ? 'max-w-6xl' : 'max-w-5xl'
+        }`}
+      >
         {/* Header */}
         <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-white/10 shrink-0">
           <div className="flex items-baseline gap-4">
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#f4f7f5]">
               {titles[activeModal]}
             </h2>
-            <span className="font-mono-num text-sm font-semibold text-[#fbbf24]">
-              {saveData.scrap} SCRAP
-            </span>
+            {activeModal !== 'armory' && (
+              <span className="font-mono-num text-sm font-semibold text-[#fbbf24]">
+                {saveData.scrap} SCRAP
+              </span>
+            )}
           </div>
           <button
             type="button"
@@ -224,6 +318,27 @@ export function MetaModal({
                         <strong className="text-[#76ff3a]">{focused.specialName}:</strong>{' '}
                         {focused.specialDesc} ({focused.specialCooldown}s)
                       </p>
+                      {(() => {
+                        const asc = LOOP_CHARACTER_ASCENSIONS[focused.id];
+                        const ascUnlocked = saveData.unlockedLoopAbilities.includes(focused.id);
+                        return (
+                          <div className="mt-1.5 bg-[#111517] border border-white/10 rounded px-2.5 py-1.5">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-bold" style={{ color: asc.accentColor }}>
+                                LOOP ASCENSION: {asc.name}
+                              </span>
+                              <span
+                                className={`font-mono-num text-[10px] font-bold ${
+                                  ascUnlocked ? 'text-[#76ff3a]' : 'text-[#9ca8a3]'
+                                }`}
+                              >
+                                {ascUnlocked ? 'ACTIVE IN LOOPS' : 'REACH LOOP 1'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-[#9ca8a3] mt-0.5">{asc.desc}</div>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {/* Evolution Upgrade */}
@@ -375,65 +490,21 @@ export function MetaModal({
           })()}
 
           {activeModal === 'armory' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              {WEAPON_LIST.map((w) => {
-                const unlocked = saveData.unlockedWeapons.includes(w.id);
-                const canAfford = saveData.scrap >= w.unlockCost;
-                return (
-                  <div
-                    key={w.id}
-                    className="bg-[#171d20] border border-white/12 rounded-md p-4 flex flex-col justify-between"
-                  >
-                    <div>
-                      <div className="flex items-center gap-3">
-                        <div className="w-20 h-10 shrink-0 bg-[#111517] border border-white/10 rounded-md flex items-center justify-center overflow-hidden">
-                          {weaponPortraits[w.id] && (
-                            <img
-                              src={weaponPortraits[w.id]}
-                              alt={`${w.name} pixel sprite`}
-                              className="w-18 h-8 object-contain"
-                              style={{ imageRendering: 'pixelated' }}
-                            />
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <h3 className="font-display text-lg sm:text-xl font-bold text-[#f4f7f5] truncate">
-                            {w.name}
-                          </h3>
-                          <span className="text-xs text-[#9ca8a3] block truncate">{w.role}</span>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs font-mono-num text-[#cbd5e1] mt-3">
-                        <span>DMG: {w.damage}{w.pellets > 1 ? ` x${w.pellets}` : ''}</span>
-                        <span>ROF: {w.fireRate}/s</span>
-                        <span>MAG: {w.magSize}</span>
-                        <span>RLD: {w.reloadTime}s</span>
-                      </div>
-                    </div>
-                    <div className="mt-3 pt-2.5 border-t border-white/10">
-                      {unlocked ? (
-                        <span className="text-xs font-semibold text-[#76ff3a]">
-                          Unlocked in Drop Pool
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={!canAfford}
-                          onClick={() => onUnlockWeapon(w.id)}
-                          className={`w-full py-1.5 px-3 rounded-md text-xs font-bold ${
-                            canAfford
-                              ? 'bg-[#f59e0b] hover:bg-[#fbbf24] text-[#090b0c] cursor-pointer'
-                              : 'bg-[#1c2326] text-[#64748b] cursor-not-allowed'
-                          }`}
-                        >
-                          Unlock Blueprint ({w.unlockCost} Scrap)
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <ArmoryWorkbench
+              saveData={saveData}
+              onUnlockWeapon={onUnlockWeapon}
+              onUpgradeWeaponLevel={onUpgradeWeaponLevel}
+              onUpgradeWeaponStat={onUpgradeWeaponStat}
+              onUnlockAttachment={onUnlockAttachment}
+              onEquipAttachment={onEquipAttachment}
+              onSaveWeaponBuild={onSaveWeaponBuild}
+              onRenameWeaponBuild={onRenameWeaponBuild}
+              onApplyWeaponBuild={onApplyWeaponBuild}
+              onDeleteWeaponBuild={onDeleteWeaponBuild}
+              onRestoreDefaultWeapon={onRestoreDefaultWeapon}
+              onUnlockSpecialWeapon={onUnlockSpecialWeapon}
+              onUpgradeSpecialWeapon={onUpgradeSpecialWeapon}
+            />
           )}
 
           {activeModal === 'upgrades' && (() => {
@@ -707,6 +778,12 @@ export function MetaModal({
                     {saveData.stats.bossesDefeated}
                   </div>
                 </div>
+                <div className="bg-[#171d20] border border-white/12 rounded-md p-4">
+                  <div className="text-xs text-[#9ca8a3]">Best Campaign Loop</div>
+                  <div className="text-2xl font-bold text-[#c084fc] mt-1">
+                    {saveData.stats.bestLoop > 0 ? `LOOP ${saveData.stats.bestLoop}` : '—'}
+                  </div>
+                </div>
               </div>
 
               <div className="pt-4 border-t border-white/10 flex items-center justify-between gap-4">
@@ -895,61 +972,127 @@ export function MetaModal({
                         className="w-4.5 h-4.5 accent-[#76ff3a]"
                       />
                     </label>
+                    <label className="flex items-center justify-between gap-3 cursor-pointer border-t border-white/8 pt-2">
+                      <div>
+                        <div className="text-sm font-semibold text-[#f4f7f5]">
+                          Auto-Pickup Ground Weapons
+                        </div>
+                        <div className="text-xs text-[#9ca8a3]">
+                          Off = press [{formatKeyCodeLabel(saveData.settings.keyBindings.interact)}] / USE near weapons to choose pickup
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        data-testid="toggle-auto-pickup-weapons"
+                        checked={saveData.settings.autoPickupWeapons}
+                        onChange={(e) =>
+                          onUpdateSettings({ autoPickupWeapons: e.target.checked })
+                        }
+                        className="w-4.5 h-4.5 accent-[#76ff3a]"
+                      />
+                    </label>
                   </div>
                 </div>
 
-                {/* Desktop Key Bindings & Mouse Controls Reference */}
+                {/* Interactive Keyboard Controls Rebinding */}
                 <div className="bg-[#151b1e] border border-white/12 rounded-md p-4 space-y-3">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <h4 className="font-display text-base font-bold text-[#f4f7f5]">
-                      DESKTOP KEYBOARD &amp; MOUSE BINDINGS
-                    </h4>
-                    <span className="text-[11px] font-mono-num text-[#9ca8a3]">
-                      Context menu suppressed during active combat
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
-                    {(
-                      [
-                        ['W / A / S / D', 'Move (normalized 8-way)'],
-                        ['Mouse Move', 'Aim toward cursor'],
-                        ['Left Click (Hold)', 'Shoot / Continuous fire'],
-                        ['Right Click', 'Activate Special Ability'],
-                        ['Space', 'Dash (cooldown-based)'],
-                        ['R', 'Reload weapon'],
-                        ['1 / 2', 'Select Primary / Secondary'],
-                        ['Scroll Up / Down', 'Switch weapons'],
-                        ['P / Esc · M', 'Pause game · Mute audio'],
-                      ] as const
-                    ).map(([binding, action]) => (
-                      <div
-                        key={binding}
-                        className="flex items-center justify-between gap-2 bg-[#111517] border border-white/8 rounded px-2.5 py-1.5"
+                    <div>
+                      <h4 className="font-display text-base font-bold text-[#f4f7f5]">
+                        KEYBOARD CONTROLS (CLICK TO REBIND)
+                      </h4>
+                      <p className="text-[11px] text-[#9ca8a3]">
+                        Click any binding and press a new key. Mouse Aim, LMB Fire, RMB Special, and Scroll Switch remain active.
+                      </p>
+                    </div>
+                    {keyConflicts.size > 0 && (
+                      <span
+                        data-testid="keybind-conflict-warning"
+                        className="font-mono-num text-[11px] font-bold px-2 py-0.5 rounded bg-[#2b1215] border border-[#ef4444]/60 text-[#fca5a5]"
                       >
-                        <span className="font-mono-num font-bold text-[#76ff3a] shrink-0">
-                          {binding}
-                        </span>
-                        <span className="text-[#cbd5e1] text-right truncate">{action}</span>
-                      </div>
-                    ))}
+                        DUPLICATE KEY BINDING DETECTED
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    {KEY_BIND_ORDER.map((action) => {
+                      const info = KEY_BIND_LABELS[action];
+                      const code = saveData.settings.keyBindings[action];
+                      const isCapturing = capturingAction === action;
+                      const hasConflict = keyConflicts.has(action);
+                      return (
+                        <div
+                          key={action}
+                          className={`flex items-center justify-between gap-2 bg-[#111517] border rounded px-3 py-2 ${
+                            isCapturing
+                              ? 'border-[#38bdf8]'
+                              : hasConflict
+                                ? 'border-[#ef4444]/70'
+                                : 'border-white/10'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-[#f4f7f5] truncate">
+                              {info.label}
+                            </div>
+                            <div className="text-[10px] text-[#9ca8a3] truncate">{info.desc}</div>
+                          </div>
+                          <button
+                            type="button"
+                            data-testid={`rebind-${action}`}
+                            onClick={() =>
+                              setCapturingAction((cur) => (cur === action ? null : action))
+                            }
+                            className={`px-3 py-1 rounded font-mono-num text-xs font-bold shrink-0 cursor-pointer border transition-colors ${
+                              isCapturing
+                                ? 'bg-[#0f2b3a] border-[#38bdf8] text-[#7dd3fc] animate-pulse'
+                                : hasConflict
+                                  ? 'bg-[#2a1215] border-[#ef4444]/60 text-[#fca5a5]'
+                                  : 'bg-[#1a2124] hover:bg-[#232d31] border-white/15 text-[#76ff3a]'
+                            }`}
+                          >
+                            {isCapturing ? 'PRESS KEY...' : formatKeyCodeLabel(code)}
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
-                {/* Mobile Control Layout Preferences */}
+                {/* Mobile Control Layout Preferences & Interactive Drag Customizer */}
                 <div className="bg-[#151b1e] border border-white/12 rounded-md p-4 space-y-3">
-                  <h4 className="font-display text-base font-bold text-[#f4f7f5]">
-                    MOBILE TOUCH CONTROLS
-                  </h4>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="font-display text-base font-bold text-[#f4f7f5]">
+                      MOBILE TOUCH CONTROLS &amp; LAYOUT CUSTOMIZER
+                    </h4>
+                    <button
+                      type="button"
+                      data-testid="reset-mobile-offsets-btn"
+                      onClick={() =>
+                        onUpdateSettings({
+                          mobileLayout: 'standard',
+                          mobileButtonScale: 1,
+                          mobileButtonOffsets: {},
+                        })
+                      }
+                      className="px-2.5 py-1 bg-[#111517] hover:bg-[#1d2428] border border-white/12 rounded text-[11px] font-semibold text-[#cbd5e1] cursor-pointer"
+                    >
+                      Reset Positions
+                    </button>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div className="bg-[#171d20] border border-white/10 rounded-md p-3">
                       <div className="text-sm font-semibold text-[#f4f7f5] mb-2">
-                        Touch Cluster Size
+                        Touch Layout Preset
                       </div>
                       <div className="flex gap-1.5">
                         {(
                           [
                             ['standard', 'Standard'],
                             ['compact', 'Compact'],
+                            ['custom', 'Custom'],
                           ] as const
                         ).map(([layoutId, label]) => (
                           <button
@@ -966,6 +1109,28 @@ export function MetaModal({
                           </button>
                         ))}
                       </div>
+                    </div>
+
+                    <div className="bg-[#171d20] border border-white/10 rounded-md p-3">
+                      <div className="flex justify-between text-sm font-semibold text-[#f4f7f5] mb-2">
+                        <span>Mobile Button Scale</span>
+                        <span className="font-mono-num text-[#76ff3a]">
+                          {Math.round((saveData.settings.mobileButtonScale ?? 1) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Mobile Button Scale"
+                        data-testid="mobile-button-scale-slider"
+                        min="0.75"
+                        max="1.35"
+                        step="0.05"
+                        value={saveData.settings.mobileButtonScale ?? 1}
+                        onChange={(e) =>
+                          onUpdateSettings({ mobileButtonScale: parseFloat(e.target.value) })
+                        }
+                        className="w-full accent-[#76ff3a]"
+                      />
                     </div>
 
                     <div className="bg-[#171d20] border border-white/10 rounded-md p-3">
@@ -1011,57 +1176,134 @@ export function MetaModal({
                         className="w-full accent-[#76ff3a]"
                       />
                     </div>
+                  </div>
 
-                    <div className="bg-[#171d20] border border-white/10 rounded-md p-3 flex flex-col justify-between gap-2">
-                      <label className="flex items-center justify-between gap-3 cursor-pointer">
-                        <div>
-                          <div className="text-sm font-semibold text-[#f4f7f5]">
-                            Swap Left / Right Sides
-                          </div>
-                          <div className="text-xs text-[#9ca8a3]">
-                            Mirror movement stick and combat cluster
-                          </div>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={saveData.settings.swapSticks}
-                          onChange={(e) => onUpdateSettings({ swapSticks: e.target.checked })}
-                          className="w-4.5 h-4.5 accent-[#76ff3a]"
-                        />
-                      </label>
-                      <label className="flex items-center justify-between gap-3 cursor-pointer border-t border-white/8 pt-2">
-                        <div>
-                          <div className="text-sm font-semibold text-[#f4f7f5]">Auto-Fire</div>
-                          <div className="text-xs text-[#9ca8a3]">
-                            Automatically target and fire at nearby hostiles
-                          </div>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={saveData.settings.autoFire}
-                          onChange={(e) => onUpdateSettings({ autoFire: e.target.checked })}
-                          className="w-4.5 h-4.5 accent-[#76ff3a]"
-                        />
-                      </label>
-                      <label className="flex items-center justify-between gap-3 cursor-pointer border-t border-white/8 pt-2">
-                        <div>
-                          <div className="text-sm font-semibold text-[#f4f7f5]">
-                            Haptic Vibration
-                          </div>
-                          <div className="text-xs text-[#9ca8a3]">
-                            Subtle tactile feedback on touch button press
-                          </div>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={saveData.settings.hapticsEnabled}
-                          onChange={(e) =>
-                            onUpdateSettings({ hapticsEnabled: e.target.checked })
-                          }
-                          className="w-4.5 h-4.5 accent-[#76ff3a]"
-                        />
-                      </label>
+                  {/* Interactive Drag-to-Position Mobile Controls Canvas */}
+                  <div className="bg-[#0d1113] border border-white/10 rounded-md p-3 space-y-2">
+                    <div className="flex items-center justify-between text-[11px] text-[#9ca8a3]">
+                      <span>Drag any control node below to customize mobile button positions:</span>
+                      <span className="font-mono-num text-[#38bdf8]">
+                        {saveData.settings.mobileLayout.toUpperCase()}
+                      </span>
                     </div>
+                    <div
+                      data-testid="mobile-layout-customizer"
+                      className="relative w-full h-44 bg-[#070a0b] border border-white/10 rounded overflow-hidden select-none touch-none"
+                      onPointerMove={(e: ReactPointerEvent<HTMLDivElement>) => {
+                        const drag = draggingControlRef.current;
+                        if (!drag) return;
+                        const dx = Math.round(e.clientX - drag.startX);
+                        const dy = Math.round(e.clientY - drag.startY);
+                        const nx = Math.max(-110, Math.min(110, drag.origX + dx));
+                        const ny = Math.max(-110, Math.min(110, drag.origY + dy));
+                        onUpdateSettings({
+                          mobileLayout: 'custom',
+                          mobileButtonOffsets: {
+                            ...(saveData.settings.mobileButtonOffsets ?? {}),
+                            [drag.id]: { x: nx, y: ny },
+                          },
+                        });
+                      }}
+                      onPointerUp={() => {
+                        draggingControlRef.current = null;
+                      }}
+                      onPointerCancel={() => {
+                        draggingControlRef.current = null;
+                      }}
+                    >
+                      {MOBILE_CONTROL_META.map((ctrl) => {
+                        const base = MOBILE_PREVIEW_BASE_POS[ctrl.id];
+                        const off = saveData.settings.mobileButtonOffsets?.[ctrl.id] ?? { x: 0, y: 0 };
+                        const leftPct = saveData.settings.swapSticks ? 100 - base.leftPct : base.leftPct;
+                        const isStick = ctrl.id === 'moveStick' || ctrl.id === 'aimStick';
+                        const previewScale = Math.max(
+                          0.75,
+                          Math.min(1.35, saveData.settings.mobileButtonScale ?? 1),
+                        );
+                        return (
+                          <button
+                            key={ctrl.id}
+                            type="button"
+                            aria-label={`Drag ${ctrl.label}`}
+                            data-testid={`customizer-node-${ctrl.id}`}
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              e.currentTarget.setPointerCapture(e.pointerId);
+                              draggingControlRef.current = {
+                                id: ctrl.id,
+                                startX: e.clientX,
+                                startY: e.clientY,
+                                origX: off.x,
+                                origY: off.y,
+                              };
+                            }}
+                            style={{
+                              left: `${leftPct}%`,
+                              top: `${base.topPct}%`,
+                              transform: `translate(calc(-50% + ${off.x * 0.45}px), calc(-50% + ${off.y * 0.45}px)) scale(${previewScale})`,
+                              borderColor: `${base.color}99`,
+                              color: base.color,
+                            }}
+                            className={`absolute rounded-full bg-[#11171a]/90 border font-mono-num font-bold flex items-center justify-center cursor-grab active:cursor-grabbing ${
+                              isStick ? 'w-12 h-12 text-[10px]' : 'w-8 h-8 text-[9px]'
+                            }`}
+                          >
+                            {ctrl.short}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="bg-[#171d20] border border-white/10 rounded-md p-3 flex flex-col justify-between gap-2">
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div>
+                        <div className="text-sm font-semibold text-[#f4f7f5]">
+                          Swap Left / Right Sides
+                        </div>
+                        <div className="text-xs text-[#9ca8a3]">
+                          Mirror movement stick and combat cluster
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={saveData.settings.swapSticks}
+                        onChange={(e) => onUpdateSettings({ swapSticks: e.target.checked })}
+                        className="w-4.5 h-4.5 accent-[#76ff3a]"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-3 cursor-pointer border-t border-white/8 pt-2">
+                      <div>
+                        <div className="text-sm font-semibold text-[#f4f7f5]">Auto-Fire</div>
+                        <div className="text-xs text-[#9ca8a3]">
+                          Automatically target and fire at nearby hostiles
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={saveData.settings.autoFire}
+                        onChange={(e) => onUpdateSettings({ autoFire: e.target.checked })}
+                        className="w-4.5 h-4.5 accent-[#76ff3a]"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-3 cursor-pointer border-t border-white/8 pt-2">
+                      <div>
+                        <div className="text-sm font-semibold text-[#f4f7f5]">
+                          Haptic Vibration
+                        </div>
+                        <div className="text-xs text-[#9ca8a3]">
+                          Subtle tactile feedback on touch button press
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={saveData.settings.hapticsEnabled}
+                        onChange={(e) =>
+                          onUpdateSettings({ hapticsEnabled: e.target.checked })
+                        }
+                        className="w-4.5 h-4.5 accent-[#76ff3a]"
+                      />
+                    </label>
                   </div>
                 </div>
               </section>
